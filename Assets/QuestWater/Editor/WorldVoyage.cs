@@ -24,7 +24,8 @@ namespace QuestWater.EditorTools
         };
         // The green mountain behind the palm island: to be reached on foot from there, if the shark lets one.
         static readonly Vector2 GreatAt = new(-145, -215);
-        const float SlingOut = 5.8f, SlingUp = 4.8f; // metres a second for each metre it is pulled
+        // Metres a second for each metre it is pulled: the beach's, and those of the islands, which have to reach home.
+        static (float slingOut, float slingUp) Power(int number) => number == 0 ? (4.4f, 3.6f) : (5.8f, 4.8f);
         const string SlingWord = "beachsling", SharkWord = "beachshark", PartWord = "beachparts";
 
         static void Voyage()
@@ -410,6 +411,7 @@ namespace QuestWater.EditorTools
         static ScriptGraphAsset SlingGraph(int number)
         {
             string word = SlingWord + number + "x";
+            var (slingOut, slingUp) = Power(number);
             var g = new FlowGraph { title = "Island sling", summary = "Shoots the player who lets go of it, and those beside them." };
             Type body = typeof(Rigidbody);
             ValueOutput At(float x, float y) => Of(g, typeof(Transform), "position", x, y);
@@ -432,9 +434,9 @@ namespace QuestWater.EditorTools
             s.x += 400;
             Shove(g, s, v =>
             {
-                Times(g, KeptAs(g, "pull x", s.x - 300, 900), null, SlingOut, s.x - 150, 900).ConnectToValid(v.inputParameters[0]);
-                Times(g, KeptAs(g, "pull", s.x - 300, 1000), null, SlingUp, s.x - 150, 1000).ConnectToValid(v.inputParameters[1]);
-                Times(g, KeptAs(g, "pull z", s.x - 300, 1100), null, SlingOut, s.x - 150, 1100).ConnectToValid(v.inputParameters[2]);
+                Times(g, KeptAs(g, "pull x", s.x - 300, 900), null, slingOut, s.x - 150, 900).ConnectToValid(v.inputParameters[0]);
+                Times(g, KeptAs(g, "pull", s.x - 300, 1000), null, slingUp, s.x - 150, 1000).ConnectToValid(v.inputParameters[1]);
+                Times(g, KeptAs(g, "pull z", s.x - 300, 1100), null, slingOut, s.x - 150, 1100).ConnectToValid(v.inputParameters[2]);
             });
             s.x += 400;
             // For the others: how far it was pulled, in steps of 5 cm.
@@ -462,9 +464,9 @@ namespace QuestWater.EditorTools
             ValueOutput PullZ(float y) => Sum(g, Less(g, KeptAs(g, "code", h.x - 900, y + 100), Times(g, High(h.x - 1000, y), null, 1000, h.x - 700, y), h.x - 500, y), 0.05f, -25, h.x - 300, y);
             Shove(g, h, v =>
             {
-                Times(g, PullX(2800), null, SlingOut, h.x - 100, 2800).ConnectToValid(v.inputParameters[0]);
-                Times(g, Plus(g, Do(g, typeof(Mathf), "Abs", h.x - 250, 3100, PullX(3100)), Do(g, typeof(Mathf), "Abs", h.x - 250, 3300, PullZ(3300)), h.x - 200, 3100), null, 0.8f * SlingUp, h.x - 100, 3100).ConnectToValid(v.inputParameters[1]);
-                Times(g, PullZ(3600), null, SlingOut, h.x - 100, 3600).ConnectToValid(v.inputParameters[2]);
+                Times(g, PullX(2800), null, slingOut, h.x - 100, 2800).ConnectToValid(v.inputParameters[0]);
+                Times(g, Plus(g, Do(g, typeof(Mathf), "Abs", h.x - 250, 3100, PullX(3100)), Do(g, typeof(Mathf), "Abs", h.x - 250, 3300, PullZ(3300)), h.x - 200, 3100), null, 0.8f * slingUp, h.x - 100, 3100).ConnectToValid(v.inputParameters[1]);
+                Times(g, PullZ(3600), null, slingOut, h.x - 100, 3600).ConnectToValid(v.inputParameters[2]);
             });
             // The time of one's own shot, for the question above.
             var when = SetGlobal(g, "SetGlobalFloat", typeof(float), s.x, 600);
@@ -908,7 +910,7 @@ namespace QuestWater.EditorTools
 
         // ---------------------------------------------------------------- the staff that parts the sea
 
-        const float PartedFor = 45, PartOpens = 2.5f, PartShuts = 1.2f, PartLong = 30; // seconds; metres, as in Moses.hlsl
+        const float PartOpens = 2.5f, PartShuts = 1.2f; // seconds
 
         static void Staff(Transform rack, Vector3 at, Action<Transform, string> look)
         {
@@ -916,9 +918,9 @@ namespace QuestWater.EditorTools
             Set(staff.GetComponent<BSSyncedObject>(), "resetAfterSeconds", p => p.floatValue = 300); // time to bring it home, and to show it
             look(staff, "Staff");
             Grip(staff, new Vector3(0, -0.1f, 0), Quaternion.identity, 1.5f, 0.02f);
-            Box(staff, new Vector3(0, 0.82f, 0), new Vector3(0.2f, 0.2f, 0.06f));
-            Run(staff.gameObject, RaiseGraph());
-            Vars(staff.gameObject).Set("ready", 0f);
+            HeldBox(staff, new Vector3(0, 0.2f, 0), new Vector3(0, 0.82f, 0), new Vector3(0.2f, 0.2f, 0.06f));
+            Run(staff.gameObject, RaiseGraph(Triggers(staff, staff.gameObject)));
+            foreach (string name in new[] { "was", "next word" }) Vars(staff.gameObject).Set(name, 0f);
             Vars(staff.gameObject).Set("home", staff.position);
             staff.GetComponent<Rigidbody>().useGravity = false;
         }
@@ -929,8 +931,7 @@ namespace QuestWater.EditorTools
             Sound(o, "Sea parts", 1, 6, 70, false, false);
             Run(o, PartGraph());
             var kept = Vars(o);
-            kept.Set("at", -100f);
-            kept.Set("code", 0f);
+            foreach (string name in new[] { "until", "own", "code", "way", "roars" }) kept.Set(name, -100f);
             kept.Set("open", 0f);
             var shut = new GameObject("Closes");
             shut.transform.SetParent(o.transform, false);
@@ -948,10 +949,10 @@ namespace QuestWater.EditorTools
             }, $"{Folder}/Meshes/Parted spray.asset"), MaterialAt("Parted spray", "QuestWater/World/Moses"));
         }
 
-        /// <summary>Held upright and lifted over one's head: the sea parts before whoever does it, the way they look.</summary>
-        static ScriptGraphAsset RaiseGraph()
+        /// <summary>While the trigger of the hand that holds it is pulled the sea parts before whoever does it, the way they looked; let go, it shuts.</summary>
+        static ScriptGraphAsset RaiseGraph(int handles)
         {
-            var g = new FlowGraph { title = "Staff of Moses", summary = "Raised over the head it parts the sea." };
+            var g = new FlowGraph { title = "Staff of Moses", summary = "Parts the sea while its trigger is held." };
             ValueOutput Now(float x, float y) => Of(g, typeof(Time), "time", x, y);
             var s = new Steps(g, Add(g, new Update(), -900, 0).trigger, -600);
             // Where it belongs it stands by itself; taken away from there it falls like anything else.
@@ -961,19 +962,28 @@ namespace QuestWater.EditorTools
             var falls = Add(g, new SetMember(new Member(typeof(Rigidbody), "useGravity")), s.x, 600);
             moved.comparison.ConnectToValid(falls.input);
             s.Next(falls.assign, falls.assigned);
-            s.x += 400;
-            var held = AskWhether(g, Add(g, new IsHeldByMe(), s.x - 200, 800).held, s.x, 600);
-            s.Next(held.enter, held.ifTrue);
+            float far = s.x + 1500;
+            var last = Pulled(g, handles, s.last, ref far);
+            s = new Steps(g, last[0], far + 500);
+            var mine = Ask(g, KeptAs(g, "mine", s.x - 200, 800), true, 0.5f, s.x, 600);
+            foreach (var l in last) l.ConnectToValid(mine.enter);
+            // Let go of: it shuts.
+            var did = Ask(g, KeptAs(g, "was", s.x + 100, 2500), true, 0.5f, s.x + 300, 2300);
+            mine.ifFalse.ConnectToValid(did.enter);
+            var over = Keep(g, "was", Plain(g, 0, s.x + 400, 2500), s.x + 600, 2300);
+            did.ifTrue.ConnectToValid(over.assign);
+            over.assigned.ConnectToValid(Tell(g, "shut", Kept(g, "sea", s.x + 700, 2500), s.x + 900, 2300).enter);
+            s = new Steps(g, mine.ifTrue, s.x + 1400);
             void Must(ValueOutput a, bool above, object than) { var ask = Ask(g, a, above, than, s.x, 600); s.Next(ask.enter, ask.ifTrue); s.x += 600; }
-            s.x += 400;
-            Must(Of(g, typeof(Vector3), "y", s.x - 200, 900, Of(g, typeof(Transform), "up", s.x - 400, 900)), true, 0.7f);
-            Must(Less(g, Sum(g, Of(g, typeof(Vector3), "y", s.x - 600, 900, Of(g, typeof(Transform), "position", s.x - 800, 900)), 1, 0.85f, s.x - 450, 900), PlayerAxis(g, "y", s.x - 450, 1100), s.x - 250, 900), true, 0.45f);
-            Must(Now(s.x - 300, 900), true, KeptAs(g, "ready", s.x - 300, 1000));
             // Only the sea of the beach can part: it has to be brought home.
             Must(PlayerAxis(g, "z", s.x - 200, 900), true, -38f);
             Must(Do(g, typeof(Mathf), "Abs", s.x - 200, 900, PlayerAxis(g, "x", s.x - 350, 900)), false, 38f);
-            var ready = Keep(g, "ready", Sum(g, Now(s.x - 400, 900), 1, 6, s.x - 250, 900), s.x, 600);
-            s.Next(ready.assign, ready.assigned);
+            // Where they stand and look as they begin is where it stays.
+            var begins = Ask(g, KeptAs(g, "was", s.x - 200, 900), false, 0.5f, s.x, 600);
+            s.Next(begins.enter, begins.ifTrue);
+            var was = Keep(g, "was", Plain(g, 1, s.x - 100, 900), s.x, 600);
+            s.Next(was.assign, was.assigned);
+            s.x += 1000;
             // Sixteen ways, and the place in steps of 10 cm.
             s.x += 1000;
             ValueOutput Tenths(string axis, float y) => Do(g, typeof(Mathf), "Clamp", s.x - 300, y, Do(g, typeof(Mathf), "Round", s.x - 450, y, Sum(g, PlayerAxis(g, axis, s.x - 900, y), 10, 400, s.x - 650, y)), 0f, 999f);
@@ -982,28 +992,46 @@ namespace QuestWater.EditorTools
             Give(code, 0, "_QWPartCode");
             Plus(g, Times(g, way, null, 1e6f, s.x - 150, 1700), Plus(g, Times(g, Tenths("x", 1000), null, 1000, s.x - 150, 1000), Tenths("z", 1300), s.x - 100, 1200), s.x - 50, 1000).ConnectToValid(code.inputParameters[1]);
             s.Next(code.enter, code.exit);
+            // The others hear of it twice a second while it lasts.
+            var due = Ask(g, Now(s.x - 300, 900), true, KeptAs(g, "next word", s.x - 300, 1000), s.x, 600);
+            begins.ifFalse.ConnectToValid(due.enter);
+            s.Next(due.enter, due.ifTrue);
+            var later = Keep(g, "next word", Sum(g, Now(s.x - 400, 900), 1, 0.5f, s.x - 250, 900), s.x, 600);
+            s.Next(later.assign, later.assigned);
             SendCode(g, s, PartWord, Global(g, "_QWPartCode", s.x - 300, 1000));
-            var buzz = Tell(g, "part", Kept(g, "sea", s.x - 200, 900), s.x, 600);
-            s.last.ConnectToValid(buzz.enter);
+            s.last.ConnectToValid(Tell(g, "part", Kept(g, "sea", s.x - 200, 900), s.x, 600).enter);
             return SaveGraph("Staff of Moses", g);
         }
 
         static ScriptGraphAsset PartGraph()
         {
-            var g = new FlowGraph { title = "Parted sea", summary = "Opens a way through the water for a while. The water itself is moved in WaterWorld.shader." };
+            var g = new FlowGraph { title = "Parted sea", summary = "Opens a way through the water for as long as somebody holds the staff's trigger. The water itself is moved in WaterWorld.shader." };
             ValueOutput Now(float x, float y) => Of(g, typeof(Time), "time", x, y);
-            ValueOutput Age(float x, float y) => Less(g, Now(x - 200, y), KeptAs(g, "at", x - 200, y + 100), x, y);
             var heard = HearCode(g, PartWord, -2600, 0);
             var told = Add(g, new CustomEvent(), -2600, 600);
             told.name.SetDefaultValue("part");
             var own = Keep(g, "code", Global(g, "_QWPartCode", -2400, 800), -2200, 600);
             told.trigger.ConnectToValid(own.assign);
-            var fresh = Ask(g, Age(heard.x - 100, 900), true, 3f, heard.x, 600); // one's own word may come back
-            heard.last.ConnectToValid(fresh.enter);
-            own.assigned.ConnectToValid(fresh.enter);
-            var s = new Steps(g, fresh.ifTrue, heard.x + 500);
-            var at = Keep(g, "at", Now(s.x - 200, 800), s.x, 600);
-            s.Next(at.assign, at.assigned);
+            var since = Keep(g, "own", Now(-2100, 800), -1950, 600);
+            own.assigned.ConnectToValid(since.assign);
+            var theirs = Ask(g, Less(g, Now(heard.x - 200, 900), KeptAs(g, "own", heard.x - 200, 1000), heard.x - 100, 900), true, 2f, heard.x, 600); // one's own word may come back
+            heard.last.ConnectToValid(theirs.enter);
+            var s = new Steps(g, theirs.ifTrue, heard.x + 500);
+            // Open already: the same way stays open a little longer. Another one waits until this has shut.
+            var shut = Ask(g, KeptAs(g, "open", s.x - 200, 900), false, 0.02f, s.x, 600);
+            since.assigned.ConnectToValid(shut.enter);
+            s.Next(shut.enter, shut.ifTrue);
+            SetVariable Longer(float x, float y) => Keep(g, "until", Sum(g, Now(x - 300, y + 200), 1, 0.9f, x - 150, y + 200), x, y);
+            var same = Ask(g, Do(g, typeof(Mathf), "Abs", s.x - 200, 2300, Less(g, KeptAs(g, "code", s.x - 500, 2300), KeptAs(g, "way", s.x - 500, 2400), s.x - 350, 2300)), false, 0.5f, s.x, 2100);
+            shut.ifFalse.ConnectToValid(same.enter);
+            same.ifTrue.ConnectToValid(Longer(s.x + 600, 2100).assign);
+            s.x += 600;
+            var until = Longer(s.x, 600);
+            s.Next(until.assign, until.assigned);
+            var way = Keep(g, "way", KeptAs(g, "code", s.x - 200, 900), s.x, 600);
+            s.Next(way.assign, way.assigned);
+            var loud = Keep(g, "roars", Plain(g, 1, s.x - 100, 900), s.x, 600);
+            s.Next(loud.assign, loud.assigned);
             void Say(string letter, ValueOutput value)
             {
                 var set = SetGlobal(g, "SetGlobalFloat", typeof(float), s.x, 600);
@@ -1030,20 +1058,26 @@ namespace QuestWater.EditorTools
             s.Next(put.assign, put.assigned);
             var roar = Add(g, new InvokeMember(new Member(typeof(AudioSource), "Play", Type.EmptyTypes)), s.x, 600);
             s.Next(roar.enter, roar.exit);
-            s.last.ConnectToValid(Tell(g, "shuts later", null, s.x, 600).enter);
 
-            var later = Add(g, new CustomEvent { coroutine = true }, -2600, 3000);
-            later.name.SetDefaultValue("shuts later");
-            var wait = Add(g, new WaitForSecondsUnit(), -2300, 3000);
-            wait.seconds.SetDefaultValue(PartedFor - PartShuts);
-            later.trigger.ConnectToValid(wait.enter);
-            wait.exit.ConnectToValid(Call(g, typeof(AudioSource), "Play", -2000, 3000, Kept(g, "shut", -2200, 3200)).enter);
+            var stop = Add(g, new CustomEvent(), -2600, 3000);
+            stop.name.SetDefaultValue("shut");
+            stop.trigger.ConnectToValid(Keep(g, "until", Now(-2500, 3200), -2300, 3000).assign);
 
             // How far open it is now.
             var u = new Steps(g, Add(g, new Update(), -2600, 5000).trigger, -1200);
-            var open = Keep(g, "open", Do(g, typeof(Mathf), "Min", u.x - 100, 5300, Do(g, typeof(Mathf), "Clamp01", u.x - 250, 5300, Times(g, Age(u.x - 600, 5300), null, 1 / PartOpens, u.x - 400, 5300)),
-                Do(g, typeof(Mathf), "Clamp01", u.x - 250, 5600, Sum(g, Age(u.x - 600, 5600), -1 / PartShuts, PartedFor / PartShuts, u.x - 400, 5600))), u.x, 5000);
+            ValueOutput Held(float x, float y) => Do(g, typeof(Mathf), "Clamp01", x, y, Do(g, typeof(Mathf), "Ceil", x - 100, y, Less(g, KeptAs(g, "until", x - 400, y), Now(x - 400, y + 100), x - 200, y)));
+            var open = Keep(g, "open", Do(g, typeof(Mathf), "MoveTowards", u.x - 100, 5300, KeptAs(g, "open", u.x - 300, 5200), Held(u.x - 300, 5400),
+                Times(g, Of(g, typeof(Time), "deltaTime", u.x - 400, 5600), Do(g, typeof(Mathf), "Lerp", u.x - 400, 5700, 1 / PartShuts, 1 / PartOpens, Held(u.x - 600, 5700)), 1, u.x - 250, 5600)), u.x, 5000);
             u.Next(open.assign, open.assigned);
+            // As it begins to shut the roar ends in a crash.
+            var ends = Ask(g, Plus(g, Held(u.x - 300, 6200), Less(g, Plain(g, 1, u.x - 500, 6400), KeptAs(g, "roars", u.x - 500, 6500), u.x - 300, 6400), u.x - 150, 6200), false, 0.5f, u.x, 5000);
+            u.Next(ends.enter, ends.ifFalse);
+            var quiet = Keep(g, "roars", Plain(g, 0, u.x, 6200), u.x + 200, 6000);
+            ends.ifTrue.ConnectToValid(quiet.assign);
+            var hush = Add(g, new InvokeMember(new Member(typeof(AudioSource), "Stop", Type.EmptyTypes)), u.x + 500, 6000);
+            quiet.assigned.ConnectToValid(hush.enter);
+            hush.exit.ConnectToValid(Call(g, typeof(AudioSource), "Play", u.x + 800, 6000, Kept(g, "shut", u.x + 600, 6200)).enter);
+            u.x += 900;
             var tell = SetGlobal(g, "SetGlobalFloat", typeof(float), u.x, 5000);
             Give(tell, 0, "_QWMosesU");
             KeptAs(g, "open", u.x - 200, 5200).ConnectToValid(tell.inputParameters[1]);

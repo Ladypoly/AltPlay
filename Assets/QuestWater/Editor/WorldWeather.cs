@@ -172,8 +172,8 @@ namespace QuestWater.EditorTools
             Mesh grass = Model("Dunegrass", true), plant = Model("Duneplant", true), shell = Model("Shell", false), star = Model("Starfish", false);
 
             // x, z and how far around it stays free.
-            var free = new List<Vector3> { new(-4.5f, 11, 3.6f), new(-10.8f, 3.7f, 2.2f), new(-10.3f, 6.1f, 2.0f), new(3.1f, 5.6f, 1.7f), new(5.4f, 8.8f, 2.6f), new(10.3f, 4.9f, 1.8f), new(6.9f, 4.4f, 1.4f),
-                new(8.6f, 4.6f, 1.3f), new(6, 1.7f, 1.5f), new(3.5f, 2.6f, 1.3f), new(8.2f, 11.2f, 2.9f), new(12.4f, 11.2f, 2.9f), new(-2.5f, 0.6f, 2f), new(-3.4f, 4f, 1.8f), new(-4, 7, 1.8f), new(FirePlace.x, FirePlace.y, 2.4f), new(-8.6f, 3.4f, 1.5f), new(-11.3f, 10.8f, 2.4f), new(-9.8f, 12.8f, 2f), new(-8.4f, 14.6f, 2f), new(-12.2f, 4.1f, 1.9f) };
+            var free = new List<Vector3> { new(-4.5f, 11, 3.6f), new(-11.2f, 4.15f, 2.2f), new(-10.3f, 6.1f, 2.0f), new(3.1f, 5.6f, 1.7f), new(5.4f, 8.8f, 2.6f), new(10.3f, 4.9f, 1.8f), new(6.9f, 4.4f, 1.4f),
+                new(8.6f, 4.6f, 1.3f), new(6, 1.7f, 1.5f), new(3.5f, 2.6f, 1.3f), new(8.2f, 11.2f, 2.9f), new(12.4f, 11.2f, 2.9f), new(-2.5f, 0.6f, 2f), new(-3.4f, 4f, 1.8f), new(-4, 7, 1.8f), new(FirePlace.x, FirePlace.y, 2.4f), new(14.35f, 8.55f, 1.6f), new(-9f, 3.85f, 1.5f), new(-11.3f, 10.8f, 2.4f), new(-9.8f, 12.8f, 2f), new(-8.4f, 14.6f, 2f), new(-12.6f, 4.55f, 1.9f) };
             foreach (string palm in new[] { "Palm", "Leaning palm", "Palm at the net", "Palm by the boards" }) { var p = GameObject.Find(palm).transform.position; free.Add(new Vector3(p.x, p.z, 0.45f)); }
             bool Free(float x, float z, float extra) => free.All(f => new Vector2(f.x - x, f.y - z).magnitude > f.z + extra);
 

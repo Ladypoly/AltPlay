@@ -47,12 +47,15 @@ def export(name, file, levels=2):
             f.write(struct.pack(f"<{len(tris)}i", *tris))
     return counts
 
-def atlas():
-    im = bpy.data.images["Hut atlas"]
-    im.filepath_raw = os.path.join(PROPS, "Hut.png")
+def picture(name, file):
+    im = bpy.data.images[name]
+    im.filepath_raw = os.path.join(PROPS, file)
     im.file_format = "PNG"
     im.save()
     im.pack()
+def atlas():
+    picture("Hut atlas", "Hut.png")
+    picture("Fire stone", "FireStone.png")
 
 FILES = {"Round beach bar": "RoundBar", "Sea sign": "SeaSign", "Tool board": "ToolBoard", "Bench": "Bench", "Hammock": "Hammock", "Jetty": "Jetty",
          "Net": "Net", "Can stall": "CanStall", "Throwing table": "ThrowingTable", "Ring pegs": "RingPegs", "Driftwood": "Driftwood", "Campfire": "Campfire", "Gun rack": "GunRack", "Great island": "GreatIsland"}

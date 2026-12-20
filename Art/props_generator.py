@@ -18,11 +18,12 @@ def start(name, spec):
     P["full"] = S(G.node("FunctionNodeBooleanMath", P["Simple"], operation="NOT").outputs[0])
     return P
 
-def finish(solid, sheets=()):
-    """solid: seen from outside. sheets: cloth and leaves, seen from both sides."""
+def finish(solid, sheets=(), stones=()):
+    """solid: seen from outside. sheets: cloth and leaves, seen from both sides. stones: with a texture of their own."""
     wood, thatch = bpy.data.materials["Hut wood"], bpy.data.materials["Hut thatch"]
     whole = material(join(*solid), wood)
     if sheets: whole = join(whole, material(join(*sheets), thatch))
+    if stones: whole = join(whole, material(join(*stones), bpy.data.materials.get("Hut stone") or make_material("Hut stone", make_stone(), 0.9)))
     sx, sy, _ = named("shift").xyz
     ux, uy, _ = named("UVMap").xyz
     whole = store(whole, "UVMap", vec(ux + sx, uy + sy, 0), "CORNER", "FLOAT2")
@@ -31,6 +32,31 @@ def finish(solid, sheets=()):
     G.t.links.new(whole.s, G.t.nodes.new("NodeGroupOutput").inputs[0])
     layout(G.t)
     return G.t
+
+def make_stone(size=512):
+    """Weathered granite, 60 cm of it, without an edge: mottled, speckled, with pits and a few fine cracks."""
+    rng = np.random.default_rng(11)
+    f = np.fft.fftfreq(size)
+    far = f[:, None] ** 2 + f[None] ** 2
+    def soft(s):
+        n = np.fft.ifft2(np.fft.fft2(rng.standard_normal((size, size))) * np.exp(-2 * np.pi ** 2 * far * s * s)).real
+        return (n - n.mean()) / n.std()
+    step = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
+    high = 0.55 * soft(38) + 0.4 * soft(14) + 0.28 * soft(6) + 0.16 * soft(2.5)
+    crack = np.clip(1 - np.abs(soft(30) + 0.22 * soft(7)) / 0.045, 0, 1) * step(0.1, 0.9, soft(52))
+    pits = step(1.35, 2.1, soft(3.2))
+    blur = lambda x, s: np.fft.ifft2(np.fft.fft2(x) * np.exp(-2 * np.pi ** 2 * far * s * s)).real
+    deep = high - 1.1 * crack - 0.8 * pits
+    open_ = np.clip(1 + 0.42 * (deep - blur(deep, 5)) + 0.16 * (deep - blur(deep, 22)), 0.3, 1.45)
+    warm = step(-1, 1, soft(45))[..., None]
+    col = np.array([0.66, 0.655, 0.65]) * (1 - warm) + np.array([0.70, 0.635, 0.56]) * warm
+    col = col * (1 + 0.07 * soft(1.1) + 0.05 * soft(0.6))[..., None]
+    col = col * (1 - 0.45 * step(1.5, 2.3, soft(1.6)))[..., None] + 0.16 * step(1.7, 2.4, soft(1.5))[..., None]
+    col = np.clip(col * open_[..., None], 0, 1)
+    im = bpy.data.images.get("Fire stone") or bpy.data.images.new("Fire stone", size, size)
+    px = np.ones((size, size, 4), np.float32); px[..., :3] = col
+    im.pixels.foreach_set(px.ravel()); im.update(); im.pack()
+    return im
 
 def euler(x=0.0, y=0.0, z=0.0): return S(G.node("FunctionNodeEulerToRotation", vec(x, y, z)).outputs[0])
 def one(thing, at=(0, 0, 0), rotation=None, scale=None, tint=(1, 1, 1), shift=(0, 0, 0)):
@@ -505,7 +531,19 @@ def build_tool():
     hook = [between(p, q, r_, old, 8) for p, q, r_ in zip(crook, crook[1:], (0.022, 0.021, 0.0205, 0.019, 0.0165, 0.013, 0.0095))]
     hook += [one(lathe([(-r_, 0.0005), (-r_ * 0.7, r_ * 0.7), (0, r_), (r_ * 0.7, r_ * 0.7), (r_, 0.0005)], 8, lambda i, j: WOOD(0.05 + i / 8 * 0.1, 0.2)), p, None, None, old) for p, r_ in zip(crook[1:-1], (0.0215, 0.021, 0.02, 0.018, 0.015, 0.0115))]
     stone = one(lathe([(-0.032, 0.0005), (-0.012, 0.024), (0.012, 0.024), (0.032, 0.0005)], 6, WHITE, None, False), (0.012, 0, 0.855), None, None, (1.9, 1.25, 0.22))
-    wraps = [one(lash(0.0195, 0.075, 4, 12), (0, 0, z)) for z in (-0.12, 0.62)]
+    def wrap(low, tall=0.075):
+        """Round the rod as it stands there: it bends and leans."""
+        def middle(z):
+            j = (z + 0.9) / 1.62 * 14
+            def ring(j):
+                t = j / 14
+                bend = 0.012 * math.sin(t * math.pi)
+                return bend * math.sin(t * 9), bend * math.cos(t * 11)
+            a, b, part = ring(math.floor(j)), ring(math.floor(j) + 1), j % 1
+            return tuple(p + (q - p) * part for p, q in zip(a, b))
+        a, b, t = middle(low), middle(low + tall), (low + tall / 2 + 0.9) / 1.62
+        return one(lash((0.0155 + 0.006 * t) * 1.1, tall, 5, 14), (*a, low), axes(x=(1, 0, 0), z=unit(vec(b[0] - a[0], b[1] - a[1], tall))))
+    wraps = [wrap(z) for z in (-0.12, 0.60)]
     solid.append(when(13, store(grid(10, 15, rod, lambda i, j: WOOD(0.05 + i / 9 * 0.12, j / 7)), "tint", old), lid(0.016, (0, 0, -0.9), (math.pi, 0.0, 0.0), honey, 8), *hook, stone, *wraps))
     return finish(solid)
 
@@ -739,7 +777,11 @@ def build_nature():
     bark = lambda i, j: WOOD(0.03 + i / 9 * 0.45, j * 0.21)
     log_ = store(grid(10, 12, log, bark), "tint", grey)
     end = lambda at, r, way_: one(lathe([(0.0, r), (0.012, r * 0.6), (0.004, 0.0005)], 9, lambda i, j: WOOD(0.1 + j * 0.05, 0.1)), at, (0.0, math.pi / 2 * way_, 0.0), None, (1.1, 1.0, 0.9))
-    branch = [between((0.15, 0.16, 0.16), (0.55, 0.42, 0.55), 0.045, grey, 7), between((0.55, 0.42, 0.55), (0.62, 0.5, 0.85), 0.026, grey, 6), between((-0.55, 0.1, 0.12), (-0.85, -0.22, 0.34), 0.04, grey, 6)]
+    branch = [between((0.15, 0.16, 0.16), (0.55, 0.42, 0.55), 0.045, grey, 7), between((0.55, 0.42, 0.55), (0.62, 0.5, 0.85), 0.026, grey, 6), between((-0.62, 0.16, 0.12), (-0.86, 0.40, 0.27), 0.04, grey, 6)]
+    def stump(a, b, r): # the broken end of a branch that came from a
+        a, b = vec(*a), vec(*b)
+        return one(lathe([(-0.002, r), (0.012, r * 0.6), (0.004, 0.0005)], 6, lambda i, j: WOOD(0.1 + j * 0.05, 0.1)), b, axes(x=(0.02, 1, 0.01), z=unit(b - a)), None, (1.1, 1.0, 0.9))
+    branch += [stump((0.55, 0.42, 0.55), (0.62, 0.5, 0.85), 0.026), stump((-0.62, 0.16, 0.12), (-0.86, 0.40, 0.27), 0.04)]
     solid.append(when(4, log_, end((-1.2, 0.0, 0.09), 0.125, -1), end((1.2, -0.139, 0.19), 0.064, 1), *branch))
     G.part("Island far away")
     def land(i, j):
@@ -783,18 +825,68 @@ def build_nature():
 
 def build_fire():
     """A ring of stones with ash in it (its firewood is Props/Firewood.fbx, from Slipstream), and three logs to sit on round the far side. The front (-Y) stays open to the sea."""
-    P = start("Beach Fire", [("Stones", "Int", 11, 5, 20), ("Ring", "Float", 0.46, 0.2, 1.5), ("Seats At", "Float", 1.55, 0.8, 3), ("Seat Radius", "Float", 0.2, 0.1, 0.4)])
-    seed, n, solid = P["Seed"], P["Stones"], []
+    P = start("Beach Fire", [("Stones", "Int", 10, 5, 20), ("Ring", "Float", 0.46, 0.2, 1.5), ("Seats At", "Float", 1.55, 0.8, 3), ("Seat Radius", "Float", 0.2, 0.1, 0.4)])
+    seed, n, solid, rocks = P["Seed"], P["Stones"], [], []
+    def rnd_of(which, a, b, k, kind="FLOAT"):
+        """The same for all points of one stone."""
+        r = G.node("FunctionNodeRandomValue", a, b, data_type=kind)
+        G.put(r.inputs["ID"], which); G.put(r.inputs["Seed"], seed + k)
+        return S(next(o for o in r.outputs if o.enabled))
+    def grain(at, scale):
+        t = G.node("ShaderNodeTexNoise", noise_dimensions="3D")
+        G.put(t.inputs["Vector"], at); G.put(t.inputs["Scale"], scale); G.put(t.inputs["Detail"], 1.0)
+        return S(t.outputs[0]) - 0.5
+    def stones(count, at, size, fine, rough, tint, k, planes=9):
+        """Boulders: balls that noise bulges and flat planes cut, each one differently. at, size and tint are of one stone (index())."""
+        ball = S(G.node("GeometryNodeMeshIcoSphere", 1.0, pick(P["Simple"], fine, rough, "INT")).outputs[0])
+        ball = store(store(ball, "way", position()), "UVMap", vec(0, 0, 0), "CORNER", "FLOAT2")
+        g = instances(points(count, at), ball, None, None, (1, 1, 1), vec(dice(0.0, 1.0, seed + k), dice(0.0, 1.0, seed + k + 1), index()))
+        q, which = named("way"), named("shift").xyz[2]
+        middle = position() - q
+        far_ = vec(which * 3.7, which * 1.9 + k, 0)
+        # Kept after each cut: written as one formula it would take Blender for ever.
+        g = store(store(g, "long", middle), "way", q * (1 + 0.5 * grain(q + far_, 1.3)))
+        middle, q = named("long"), named("way")
+        for c in range(planes):
+            way = unit(rnd_of(which, (-1, -1, -0.5), (1, 1, 1), k + 10 + c, "FLOAT_VECTOR"))
+            g = store(g, "way", q - way * maxi(vfn("DOT_PRODUCT", q, way) - rnd_of(which, 0.52, 0.86, k + 30 + c), 0.0))
+        g = store(g, "way", q * (1 + 0.16 * grain(q + far_, 4.5)))
+        x, y, z = q.xyz
+        sx, sy, sz = rnd_of(which, size[0], size[1], k + 50, "FLOAT_VECTOR").xyz
+        mx, my, _ = middle.xyz
+        a = S(G.node("ShaderNodeMath", my, mx, operation="ARCTAN2").outputs[0]) + rnd_of(which, -0.3, 0.3, k + 51)
+        x, y = x * sx * 1.25, y * sy * 1.25
+        g = place(g, middle + vec(cos(a) * x - sin(a) * y, sin(a) * x + cos(a) * y, z * sz * 1.25))
+        # The texture from the side that each face looks to.
+        face = G.node("GeometryNodeFieldOnDomain", S(G.node("GeometryNodeInputNormal").outputs[0]), domain="FACE", data_type="FLOAT_VECTOR")
+        nx, ny, nz = (absolute(c) for c in S(next(o for o in face.outputs if o.enabled)).xyz)
+        px, py, pz = (c * 1.7 for c in position().xyz)
+        uv = pick(both(more(nz, nx), more(nz, ny)), pick(more(nx, ny), vec(px, pz, 0), vec(py, pz, 0), "VECTOR"), vec(px, py, 0), "VECTOR")
+        g = store(g, "UVMap", uv, "CORNER", "FLOAT2")
+        return smooth(store(g, "tint", tint(which)), True)
+    def sooty(which, k):
+        """Grey or sandy, black where the flames lick."""
+        x, y, z = position().xyz
+        far_ = vfn("LENGTH", vec(x, y, 0))
+        soot = S(G.node("ShaderNodeClamp", (P["Ring"] + 0.05 + grain(position(), 9.0) * 0.18 - far_) / 0.11).outputs[0])
+        sandy = rnd_of(which, 0.0, 1.0, k + 60)
+        sandy = sandy * sandy
+        return vec(0.80 + 0.16 * sandy, 0.79 + 0.02 * sandy, 0.78 - 0.16 * sandy) * rnd_of(which, 0.68, 1.12, k + 61) * (1 - 0.91 * soot)
     G.part("Stones")
-    def lump(i, j):
-        b, t = i / 9 * 2 * math.pi, j / 6 * math.pi
-        r = 1 + 0.14 * sin(i % 9 * 2.3 + j * 1.7) * sin(t)
-        return vec(cos(b) * sin(t) * r, sin(b) * sin(t) * r, cos(t) * r * -1)
-    a = (index() + dice(-0.12, 0.12, seed + 1)) / n * 2 * math.pi
-    solid.append(instances(points(n, vec(cos(a) * P["Ring"], sin(a) * P["Ring"], 0.05)), grid(10, 7, lump, WHITE), euler(dice(-0.25, 0.25, seed + 2), dice(-0.25, 0.25, seed + 3), a),
-        vec(dice(0.10, 0.13, seed + 4), dice(0.115, 0.15, seed + 5), dice(0.085, 0.12, seed + 6)), vec(0.46, 0.43, 0.40) * dice(0.7, 1.15, seed + 7)))
-    G.part("Ash")
-    solid.append(one(lathe([(-0.02, 0.43), (0.03, 0.3), (0.05, 0.0005)], 12, WHITE), (0, 0, 0), None, None, (0.15, 0.14, 0.135)))
+    turn = (index() + dice(-0.10, 0.10, seed + 1)) / n * 2 * math.pi
+    away = P["Ring"] + dice(-0.015, 0.025, seed + 2)
+    rocks.append(stones(n, vec(cos(turn) * away, sin(turn) * away, dice(0.035, 0.065, seed + 3)), ((0.115, 0.14, 0.105), (0.145, 0.17, 0.145)), 3, 2, lambda w: sooty(w, 100), 100))
+    G.part("Small stones between them")
+    turn = (index() + 0.5 + dice(-0.12, 0.12, seed + 4)) / n * 2 * math.pi
+    away = P["Ring"] + dice(0.10, 0.15, seed + 5)
+    rocks.append(stones(n, vec(cos(turn) * away, sin(turn) * away, 0.018), ((0.05, 0.05, 0.04), (0.075, 0.085, 0.065)), 2, 1, lambda w: sooty(w, 200), 200, 7))
+    G.part("Pebbles")
+    turn, away = index() * 2.4 + dice(-0.5, 0.5, seed + 6), P["Ring"] + dice(0.22, 0.5, seed + 7)
+    rocks.append(stones(9, vec(cos(turn) * away, sin(turn) * away, 0.008), ((0.02, 0.025, 0.016), (0.042, 0.05, 0.03)), 2, 1, lambda w: sooty(w, 300), 300, 5))
+    G.part("Ash and charcoal")
+    rocks.append(one(lathe([(-0.02, 0.43), (0.022, 0.33), (0.04, 0.2), (0.052, 0.0005)], 16, lambda i, j: vec(cos(i / 16 * 2 * math.pi) * (3 - j) * 0.2, sin(i / 16 * 2 * math.pi) * (3 - j) * 0.2, 0)), (0, 0, 0), None, None, (0.15, 0.142, 0.135)))
+    turn, away = index() * 2.4 + dice(-0.4, 0.4, seed + 8), 0.12 + 0.19 * dice(0.0, 1.0, seed + 9)
+    rocks.append(stones(16, vec(cos(turn) * away, sin(turn) * away, 0.045 - away * 0.06), ((0.018, 0.03, 0.014), (0.032, 0.055, 0.024)), 1, 1, lambda w: vec(0.07, 0.066, 0.064) * rnd_of(w, 0.5, 2.2, 460), 400, 6))
     def log(a, b, thick, tint, sides, uv, shift, cut):
         a, b = vec(*a), vec(*b)
         out = [between(a, b, thick, tint, sides, uv, shift)]
@@ -808,7 +900,7 @@ def build_fire():
         x, y = math.sin(a), math.cos(a)
         ends = [(far * x + y * 0.68 * s, far * y - x * 0.68 * s, r - 0.01) for s in (-1, 1)]
         solid += log(ends[0], ends[1], r, (0.78, 0.68, 0.58), 12, lambda i, j: WOOD(i / 12 * 0.7, j * 1.1), (0.11 * k, 0.21 * k, 0), (1.15, 1.02, 0.86))
-    return finish(solid)
+    return finish(solid, (), rocks)
 
 PROPS = {
     "Sea sign": ("Beach Board", {"High": 2.1, "Panel": 1}),

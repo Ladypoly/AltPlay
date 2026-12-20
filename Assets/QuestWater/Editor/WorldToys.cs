@@ -87,17 +87,21 @@ namespace QuestWater.EditorTools
                     int column = number % 3 - 1;
                     var gun = Tool(rack, $"{kind} {colour}", new Vector3(0.82f * column - 0.08f, big ? 1.272f : 0.972f, -0.075f), Quaternion.LookRotation(Vector3.right, Vector3.up), big ? 0.9f : 0.5f);
                     Draw(gun, "Look", Toy(kind + colour), look);
-                    Grip(gun, new Vector3(0, -0.02f, -0.075f), Quaternion.Euler(15, 0, 0), 0.11f, 0.02f);
+                    var hand = new Vector3(0, -0.02f, -0.075f);
+                    Grip(gun, hand, Quaternion.identity, 0.13f, 0.032f, BSGrabType.Point);
                     if (big) Grip(gun, new Vector3(0, 0.034f, 0.272f), Quaternion.Euler(90, 0, 0), 0.13f, 0.028f);
-                    var (low, high, back, front, wide) = big ? (0.03f, 0.24f, -0.31f, 0.46f, 0.1f) : (0.025f, 0.165f, -0.155f, 0.24f, 0.074f);
-                    Box(gun, new Vector3(0, (low + high) / 2, (back + front) / 2), new Vector3(wide, high - low, front - back));
+                    var (low, high, back, front, wide) = big ? (0.012f, 0.24f, -0.31f, 0.46f, 0.1f) : (0.025f, 0.165f, -0.155f, 0.24f, 0.074f);
+                    HeldBox(gun, hand, new Vector3(0, (low + high) / 2, (back + front) / 2), new Vector3(wide, high - low, front - back));
                     foreach (float peg in big ? new[] { -0.16f, 0.125f } : new[] { -0.122f, 0.052f })
                         Block(rack, "Peg", new Vector3(0.82f * column - 0.08f + peg, (big ? 1.297f : 0.992f) - 0.012f, -0.0725f), new Vector3(0.024f, 0.024f, 0.145f));
                     var tip = Pointer(gun, big ? new Vector3(0, 0.078f, 0.475f) : new Vector3(0, 0.06f, 0.252f), PointGraph("Water gun " + number, "_QWJet" + number, "forward", "forward", false));
                     Sound(tip, "Jet", 0, 1, 14, true, true).pitch = big ? 0.86f : 1.12f;
+                    Run(gun.gameObject, TriggerGraph(Triggers(gun, gun.gameObject)));
+                    Vars(gun.gameObject).Set("holds", 0f);
                     Run(tip, JetGraph(number, big ? 1.45f : 1));
                     var kept = Vars(tip);
-                    foreach (string name in new[] { "left", "right", "mine", "press", "theirs", "next word", "when", "next hit" }) kept.Set(name, 0f);
+                    kept.Set("gun", gun.gameObject);
+                    foreach (string name in new[] { "press", "theirs", "next word", "when", "next hit" }) kept.Set(name, 0f);
                     kept.Set("splash", wet.GetComponent<AudioSource>());
                     number++;
                 }
@@ -182,6 +186,24 @@ namespace QuestWater.EditorTools
             return own.ifFalse;
         }
 
+        /// <summary>Is this held by the player here, and is the trigger of that hand pulled?</summary>
+        static ScriptGraphAsset TriggerGraph(int handles)
+        {
+            var g = new FlowGraph { title = "Trigger", summary = "Keeps whether this is held here, and whether the trigger of the hand that holds it is pulled." };
+            float at = 1200;
+            var held = AskWhether(g, Add(g, new IsHeldByMe(), -700, 200).held, -500, 0);
+            Add(g, new Update(), -900, 0).trigger.ConnectToValid(held.enter);
+            var yes = Keep(g, "holds", Plain(g, 1, -300, 100), -100, -100);
+            var no = Keep(g, "holds", Plain(g, 0, -300, 400), -100, 300);
+            held.ifTrue.ConnectToValid(yes.assign);
+            held.ifFalse.ConnectToValid(no.assign);
+            var both = Keep(g, "mine", Plain(g, 0, 100, 200), 300, 0);
+            yes.assigned.ConnectToValid(both.assign);
+            no.assigned.ConnectToValid(both.assign);
+            Pulled(g, handles, both.assigned, ref at);
+            return SaveGraph("Trigger " + handles, g);
+        }
+
         /// <summary>
         /// The trigger of the hand that holds it makes it squirt. The others hear of it twice a second while it does; where the water goes
         /// each device works out by itself, and each player also whether it hits them.
@@ -191,35 +213,23 @@ namespace QuestWater.EditorTools
             var g = new FlowGraph { title = "Squirt", summary = "The trigger of the hand that holds this makes it squirt." };
             ValueOutput Now(float x, float y) => Of(g, typeof(Time), "time", x, y);
 
-            var axis = Add(g, new OnTriggerAxisUpdate(), -900, -900);
-            var isLeft = Ask(g, Add1(g, axis.handSide, -700, -700), false, 1f, -500, -900);
-            axis.trigger.ConnectToValid(isLeft.enter);
-            isLeft.ifTrue.ConnectToValid(Keep(g, "left", axis.triggerValue, -200, -1000).assign);
-            isLeft.ifFalse.ConnectToValid(Keep(g, "right", axis.triggerValue, -200, -800).assign);
-
             Told(g, JetWord + number, -900, 1600, out _).ConnectToValid(Keep(g, "theirs", Sum(g, Now(-100, 1800), 1, 0.75f, 50, 1800), 200, 1600).assign);
 
-            var held = Add(g, new IsHeldByMe(), -900, 300);
-            var none = Keep(g, "mine", Plain(g, 0, -900, 150), -700, 0);
-            Add(g, new Update(), -900, 0).trigger.ConnectToValid(none.assign);
-            var last = new List<ControlOutput> { none.assigned };
-            float at = -400;
-            foreach (var (name, hand) in new[] { ("left", held.left), ("right", held.right) })
+            const float at = 0;
+            // Only the gun itself knows who holds it, not this part of it.
+            ValueOutput Gun(string name, float x, float y)
             {
-                var holds = AskWhether(g, hand, at, 0);
-                foreach (var l in last) l.ConnectToValid(holds.enter);
-                var pulls = Ask(g, KeptAs(g, name, at, 300), true, 0.3f, at + 300, 0);
-                holds.ifTrue.ConnectToValid(pulls.enter);
-                var yes = Keep(g, "mine", Plain(g, 1, at + 450, 200), at + 600, 0);
-                pulls.ifTrue.ConnectToValid(yes.assign);
-                last = new List<ControlOutput> { holds.ifFalse, pulls.ifFalse, yes.assigned };
-                at += 1000;
+                var get = Add(g, new GetVariable { kind = VariableKind.Object }, x - 100, y);
+                get.name.SetDefaultValue(name);
+                Kept(g, "gun", x - 300, y).ConnectToValid(get.@object);
+                return Sum(g, get.value, 1, 0, x, y);
             }
-            var on = Do(g, typeof(Mathf), "Max", at, 400, KeptAs(g, "mine", at - 300, 400), Do(g, typeof(Mathf), "Clamp01", at - 200, 600,
-                Do(g, typeof(Mathf), "Ceil", at - 300, 600, Less(g, KeptAs(g, "theirs", at - 700, 600), Now(at - 700, 750), at - 500, 600))));
+            // A word of one's own may come back: it does not count while one holds the gun.
+            var on = Do(g, typeof(Mathf), "Max", at, 400, Gun("mine", at - 300, 400), Do(g, typeof(Mathf), "Clamp01", at - 100, 600,
+                Less(g, Do(g, typeof(Mathf), "Ceil", at - 300, 600, Less(g, KeptAs(g, "theirs", at - 700, 600), Now(at - 700, 750), at - 500, 600)), Gun("holds", at - 400, 900), at - 200, 600)));
             var press = Keep(g, "press", Do(g, typeof(Mathf), "MoveTowards", at + 200, 200, KeptAs(g, "press", at - 100, 200), on,
                 Times(g, Of(g, typeof(Time), "deltaTime", at - 100, 800), null, 5, at + 50, 800)), at + 400, 0);
-            foreach (var l in last) l.ConnectToValid(press.assign);
+            Add(g, new Update(), -900, 0).trigger.ConnectToValid(press.assign);
             var s = new Steps(g, press.assigned, at + 700);
             var tell = SetGlobal(g, "SetGlobalFloat", typeof(float), s.x, 0);
             Give(tell, 0, $"_QWJet{number}H");
@@ -228,7 +238,7 @@ namespace QuestWater.EditorTools
             var loud = Add(g, new SetMember(new Member(typeof(AudioSource), "volume")), s.x, 0);
             Times(g, KeptAs(g, "press", s.x - 300, 200), null, 0.55f * Loud, s.x - 100, 200).ConnectToValid(loud.input);
             s.Next(loud.assign, loud.assigned);
-            var mine = Ask(g, KeptAs(g, "mine", s.x - 200, 300), true, 0.5f, s.x, 0);
+            var mine = Ask(g, Gun("mine", s.x - 200, 300), true, 0.5f, s.x, 0);
             s.Next(mine.enter, mine.ifTrue);
             Hits(g, mine.ifFalse, power, s.x + 300, 2600);
             s.x += 200;

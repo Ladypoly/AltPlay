@@ -406,6 +406,7 @@ namespace QuestWater.EditorTools
             jetty.SetTexture("_Stones", AssetDatabase.LoadAssetAtPath<Texture>(Folder + "/Stones.asset"));
             jetty.SetTexture("_PatternTex", AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "/Textures/Pattern.png"));
             EditorUtility.SetDirty(jetty);
+            var stone = Prop("Baked stone", "FireStone.png", Color.white, true, 512);
             var bark = Prop("Baked bark", "PalmBark.png", Color.white, true);
             var leaves = Prop("Baked leaves", "PalmLeaves.png", Color.white, true, 1024, true);
 
@@ -423,7 +424,8 @@ namespace QuestWater.EditorTools
                     // Close up the full version, where its ropes and leaves can be told apart.
                     float near = o == bar ? 0.5f : 0.3f, fine = o == bar ? 1.2f : 0.6f;
                     Lods(o.gameObject, Enumerable.Range(0, 2).Select(i => (i == 0 ? near : 0.004f,
-                        new[] { Bake(room, sand, o, i, "All " + i, Level(o, i), o.name == "Jetty" ? jetty : hut, Eyes(o, o == bar), i == 0 ? fine : 1.2f) })).ToArray());
+                        Level(o, i).GroupBy(r => r.sharedMaterial.name == "Hut stone").ToArray().Select(g => Bake(room, sand, o, i, (g.Key ? "Stones " : "All ") + i, g.ToArray(),
+                            g.Key ? stone : o.name == "Jetty" ? jetty : hut, Eyes(o, o == bar), i == 0 ? fine : 1.2f)).ToArray())).ToArray());
                 }
             }
             Dress(sand, map);

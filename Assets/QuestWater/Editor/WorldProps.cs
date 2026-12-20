@@ -30,6 +30,7 @@ namespace QuestWater.EditorTools
                 string kind = name[..^2];
                 var look = kind == "Hut wood" ? Prop("Hut wood", "Hut.png", new Color(0.74f, 0.69f, 0.66f), false, 2048)
                     : kind == "Hut thatch" ? Prop("Hut thatch", "Hut.png", new Color(0.85f, 0.8f, 0.78f), false, 2048)
+                    : kind == "Hut stone" ? Prop("Hut stone", "FireStone.png", Color.white, false, 512)
                     : Prop("Hut glass", null, Color.white * 1.15f);
                 if (kind == "Hut thatch") look.SetFloat("_Cull", 0);
                 Draw(o, name, mesh, look);
@@ -41,7 +42,7 @@ namespace QuestWater.EditorTools
 
         static void ToolBoard()
         {
-            var at = OnSand(ColliderBake.ReadSand(), -10.8f, 3.7f);
+            var at = OnSand(ColliderBake.ReadSand(), -11.198f, 4.15f); // its post stands right beside the post of the sea board
             var rack = Made("ToolBoard", "Tool board", at + Quaternion.Euler(0, -75, 0) * new Vector3(0, 0, 0.2f), -75);
             const float shelf = 0.745f, high = 1.37f, low = 1.15f, lowest = 0.93f, left = -0.9f, right = -0.25f;
             Block(rack, "Shelf", new Vector3(0, shelf - 0.018f, -0.165f), new Vector3(2.55f, 0.036f, 0.35f));
@@ -111,7 +112,7 @@ namespace QuestWater.EditorTools
             Say("<b>PAILS</b>\n<b>tip over to pour sand or water</b>", 0.51f, 1.27f, 0.73f);
             Say("<b>TROWEL</b>\n<b>draw walls</b>", 1.06f, 1.27f, 0.31f);
 
-            Say("<b>RAKE: draw lines</b>\n<b>CASTLE KIT: turn over, press on the sand</b>\n<b>STAFF OF MOSES: on top of the green island</b>", 0.66f, 1.59f, 1.1f);
+            Say("<b>RAKE: draw lines</b>\n<b>CASTLE KIT: turn over, press on the sand</b>\n<b>STAFF OF MOSES: green island, hold the trigger</b>", 0.66f, 1.59f, 1.1f);
             MoreTools(rack, Look);
         }
 

@@ -447,7 +447,7 @@ namespace QuestWater.EditorTools
             return tool.transform;
         }
 
-        static void Grip(Transform tool, Vector3 position, Quaternion rotation, float length, float radius)
+        static void Grip(Transform tool, Vector3 position, Quaternion rotation, float length, float radius, BSGrabType how = BSGrabType.Cylinder)
         {
             var grip = new GameObject("Grip") { layer = 20 };
             grip.transform.SetParent(tool, false);
@@ -456,8 +456,68 @@ namespace QuestWater.EditorTools
             shape.height = length;
             shape.radius = radius;
             var handle = grip.AddComponent<BSGrabHandle>();
-            Set(handle, "grabType", p => p.intValue = (int)BSGrabType.Cylinder);
-            Set(handle, "grabRadius", p => p.floatValue = radius);
+            Set(handle, "grabType", p => p.intValue = (int)how);
+            Set(handle, "grabRadius", p => p.floatValue = how == BSGrabType.Point ? 0.01f : radius);
+        }
+
+        /// <summary>A body that is held at its handle wherever it is taken: the hand closes at "hand", its grip along Y, pointing along Z.</summary>
+        static void HeldBox(Transform tool, Vector3 hand, Vector3 centre, Vector3 size)
+        {
+            var o = new GameObject("Body") { layer = 20 };
+            o.transform.SetParent(tool, false);
+            o.transform.localPosition = hand;
+            var box = o.AddComponent<BoxCollider>();
+            box.center = centre - hand;
+            box.size = size;
+            var handle = o.AddComponent<BSGrabHandle>();
+            Set(handle, "grabType", p => p.intValue = (int)BSGrabType.Point);
+            Set(handle, "grabRadius", p => p.floatValue = 0.01f);
+        }
+
+        /// <summary>Each handle of the tool tells this graph how far it is pulled: a controller's trigger, a pinch, or the mouse button.</summary>
+        static int Triggers(Transform tool, GameObject graph)
+        {
+            int n = 0;
+            foreach (var handle in tool.GetComponentsInChildren<BSGrabHandle>())
+            {
+                var held = handle.gameObject.AddComponent<BSHeldEvents>();
+                foreach (string side in new[] { "blockLeftTrigger", "blockRightTrigger" }) Set(held, side, p => p.boolValue = true);
+                Vars(graph).Set("handle " + n++, handle.gameObject);
+            }
+            foreach (string name in new[] { "left", "right", "mine" }) Vars(graph).Set(name, 0f);
+            return n;
+        }
+
+        /// <summary>In each frame "mine" becomes 1 while the hand that holds the tool pulls the trigger, else 0. Returns where the graph goes on.</summary>
+        static List<ControlOutput> Pulled(FlowGraph g, int handles, ControlOutput frame, ref float at)
+        {
+            for (int n = 0; n < handles; n++)
+            {
+                var pull = Add(g, new OnTrigger(), -900, -900 - 500 * n);
+                Kept(g, "handle " + n, -1100, -900 - 500 * n).ConnectToValid(pull.banterHeldEvents);
+                var isLeft = AskWhether(g, pull.isLeft, -500, -900 - 500 * n);
+                pull.trigger.ConnectToValid(isLeft.enter);
+                isLeft.ifTrue.ConnectToValid(Keep(g, "left", pull.input, -200, -1000 - 500 * n).assign);
+                isLeft.ifFalse.ConnectToValid(Keep(g, "right", pull.input, -200, -800 - 500 * n).assign);
+            }
+            var held = Add(g, new IsHeldByMe(), at - 500, 300);
+            var none = Keep(g, "mine", Plain(g, 0, at - 500, 150), at - 300, 0);
+            frame.ConnectToValid(none.assign);
+            var last = new List<ControlOutput> { none.assigned };
+            foreach (var (name, hand) in new[] { ("left", held.left), ("right", held.right) })
+            {
+                var holds = AskWhether(g, hand, at, 0);
+                foreach (var l in last) l.ConnectToValid(holds.enter);
+                var free = Keep(g, name, Plain(g, 0, at + 150, -300), at + 300, -400); // let go of, it forgets how far it was pulled
+                holds.ifFalse.ConnectToValid(free.assign);
+                var pulls = Ask(g, KeptAs(g, name, at, 300), true, 0.3f, at + 300, 0);
+                holds.ifTrue.ConnectToValid(pulls.enter);
+                var yes = Keep(g, "mine", Plain(g, 1, at + 450, 200), at + 600, 0);
+                pulls.ifTrue.ConnectToValid(yes.assign);
+                last = new List<ControlOutput> { free.assigned, pulls.ifFalse, yes.assigned };
+                at += 1000;
+            }
+            return last;
         }
 
         static void Tip(Transform tool, Vector3 position, string name, bool face = false)

@@ -182,13 +182,33 @@ namespace QuestWater.EditorTools
                 Aimed(ring, tops, 0.75f, true);
             }
 
+            // A thicker one to watch the game from, across the corner of the court. It looks along its -z.
+            Transform NetLog()
+            {
+                var log = Made("Driftwood", "Driftwood at the net", OnSand(sand, 14.35f, 8.55f), 148);
+                foreach (Transform look in log) (look.localScale, look.localPosition) = (new Vector3(1, 1.9f, 1.35f), Vector3.down * 0.06f); // half sunk into the sand
+                Block(log, "Log", new Vector3(0, 0.15f, 0.13f), new Vector3(2.3f, 0.42f, 0.36f));
+                int n = 0;
+                foreach (var (x, z) in new[] { (-0.78f, 0.13f), (-0.14f, 0.18f), (0.5f, 0.06f) })
+                {
+                    var seat = Seat(log, "Seat at the net " + ++n, new Vector3(x, 0.38f, z), 180, new Vector3(0.6f, 0.75f, 0.5f));
+                    float Down(float side)
+                    {
+                        var p = seat.transform.TransformPoint(new Vector3(side, 0, 0.44f));
+                        return ColliderBake.Height(sand, p.x, p.z) - p.y;
+                    }
+                    seat.Pose = Sitting(Down(-0.12f), Down(0.12f));
+                    Exit(seat, sand, new Vector3(0, 0, 0.8f));
+                }
+                return log;
+            }
             Transform Log(string name, float x, float z, float yaw)
             {
                 var log = Made("Driftwood", name, OnSand(sand, x, z), yaw);
                 Block(log, "Log", new Vector3(0, 0.1f, 0.08f), new Vector3(2.3f, 0.22f, 0.24f));
                 return log;
             }
-            return new[] { WaterGuns(sand, look), net, stall, nuts, pegs, rings, Log("Driftwood", -14.6f, 4.6f, 28), Log("Driftwood at the net", 14.2f, 8.4f, 75) };
+            return new[] { WaterGuns(sand, look), net, stall, nuts, pegs, rings, Log("Driftwood", -14.6f, 4.6f, 28), NetLog() };
         }
 
         // ---------------------------------------------------------------- graphs
