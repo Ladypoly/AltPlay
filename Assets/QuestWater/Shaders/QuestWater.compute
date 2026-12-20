@@ -1,0 +1,144 @@
+// Shallow water on a staggered grid after Stelling & Duinmeijer (2003).
+// Momentum, Continuity, foam and the cay's shape are ported from Swash
+// (https://github.com/Zicore/swash, MIT, see LICENSE-Swash.txt): sim/water.wgsl, sim/surf.wgsl, shaders/island.wgsl.
+// Left out for this test: moving solids, seepage, impulses, buckets, foam rollers and raft drift.
+#pragma kernel InitBed
+#pragma kernel InitState
+#pragma kernel Momentum
+#pragma kernel Continuity
+#pragma kernel Surface
+
+#include "Swell.hlsl"
+
+#define FAR_DEPTH 11.2
+#define MAX_ROCKS 16
+
+// x = depth h, y = velocity through the +x face, z = velocity through the +z face, w = bed
+Texture2D<float4> _S0;
+RWTexture2D<float4> _S1;
+Texture2D<float2> _Bed;          // sand, sand with stones
+RWTexture2D<float2> _BedOut;
+RWTexture2D<float4> _SandOut;    // sand height, slope x, slope z, stone
+Texture2D<float4> _Foam0;        // foam, wet sand, turbidity, breaking
+RWTexture2D<float4> _Foam1;
+RWTexture2D<float4> _SurfOut;    // drawn height, signed depth, surface slope x, z
+SamplerState sampler_LinearClamp;
+
+int _N;
+float _Dx, _Dt, _FrameDt, _Domain;
+float4 _Rocks[MAX_ROCKS];        // centre, radius
+int _RockCount;
+
+float Hash21(float2 p)
+{
+    float3 q = frac(p.xyx * float3(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yzx + 33.33);
+    return frac((q.x + q.y) * q.z);
+}
+float2 NoiseGrad(float2 i) { float a = Hash21(i) * 6.2831853; return float2(cos(a), sin(a)); }
+float GNoise(float2 p)
+{
+    float2 i = floor(p), f = p - i;
+    float2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float a = dot(NoiseGrad(i), f);
+    float b = dot(NoiseGrad(i + float2(1, 0)), f - float2(1, 0));
+    float c = dot(NoiseGrad(i + float2(0, 1)), f - float2(0, 1));
+    float d = dot(NoiseGrad(i + float2(1, 1)), f - float2(1, 1));
+    return 1.5 * lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
+
+float IslandDistance(float2 p)
+{
+    float2 warp = float2(GNoise(p * 0.055 + 3.1), GNoise(p * 0.055 + 41.7)) * 3.6
+                + float2(GNoise(p * 0.16 + 9.4), GNoise(p * 0.16 + 77.2)) * 0.9;
+    float2 axes = float2(21.5, 12.5);
+    float2 q = p - float2(1.0, 9.5) + warp;
+    float k0 = length(q / axes);
+    float k1 = max(length(q / (axes * axes)), 1e-4);
+    float d = -k0 * (k0 - 1.0) / k1;
+    float cap = 8.5, soft = 3.0;
+    float h = saturate(0.5 + 0.5 * (cap - d) / soft);
+    return lerp(cap, d, h) - soft * h * (1.0 - h);
+}
+
+float Sq(float x) { return x * x; }
+
+float IslandHeight(float2 p)
+{
+    float d = IslandDistance(p);
+    float y;
+    if (d > 0.0)
+    {
+        float beach = 1.05 * (1.0 - exp(-0.118 * d / 1.05));
+        float dune = smoothstep(4.5, 10.0, d) * (0.62 + 0.5 * GNoise(p * 0.085 + 5.0) + 0.16 * GNoise(p * 0.22 + 11.0));
+        y = beach + dune + 0.05 * exp(-Sq((d - 6.2) / 1.4));
+    }
+    else
+    {
+        float s = -d;
+        float ramp = 0.100 * s + 0.0052 * Sq(max(s - 4.0, 0.0));
+        float depth = 3.05 * (1.0 - exp(-ramp / 3.05 * 1.12));
+        float s1 = 6.0, s2 = 34.0;
+        if (s > s1)
+        {
+            float r1 = 0.100 * s1 + 0.0052 * (s1 - 4.0) * (s1 - 4.0);
+            float d1 = 3.05 * (1.0 - exp(-r1 / 3.05 * 1.12));
+            float slope = exp(-r1 / 3.05 * 1.12) * 1.12 * (0.100 + 0.0104 * (s1 - 4.0));
+            float m = slope * (s2 - s1) / (SHELF_DEPTH - d1);
+            float t = min((s - s1) / (s2 - s1), 1.0);
+            depth = d1 + (SHELF_DEPTH - d1) * (m * t * (1.0 - t) * (1.0 - t) + t * t * (3.0 - 2.0 * t));
+        }
+        y = -depth + 0.10 * exp(-Sq((s - 8.5) / 2.2));
+        float rim = 0.5 * _Domain - max(abs(p.x), abs(p.y));
+        y = lerp(y, -SHELF_DEPTH, (1.0 - smoothstep(0.0, 8.0, rim)) * smoothstep(5.0, 8.0, s));
+    }
+    float near = exp(-abs(d) / 7.0);
+    return y + 0.055 * near * GNoise(p * 0.42 + 2.2) + 0.022 * GNoise(p * 0.9 + 31.0) * smoothstep(-12.0, 3.0, d);
+}
+
+float2 CellPosition(int2 i) { return (float2(i) + 0.5 - 0.5 * _N) * _Dx; }
+
+[numthreads(8, 8, 1)]
+void InitBed(uint3 id : SV_DispatchThreadID)
+{
+    float2 p = CellPosition(id.xy);
+    float sand = IslandHeight(p);
+    float e = 0.1;
+    float sx = (IslandHeight(p + float2(e, 0)) - IslandHeight(p - float2(e, 0))) / (2.0 * e);
+    float sz = (IslandHeight(p + float2(0, e)) - IslandHeight(p - float2(0, e))) / (2.0 * e);
+    float bed = sand;
+    for (int k = 0; k < _RockCount; k++)
+    {
+        float4 r = _Rocks[k];
+        float2 d = p - r.xz;
+        float r2 = r.w * r.w - dot(d, d);
+        if (r2 > 0.0) bed = max(bed, r.y + 0.8 * sqrt(r2));
+    }
+    _BedOut[id.xy] = float2(sand, bed);
+    _SandOut[id.xy] = float4(sand, sx, sz, bed > sand ? 1.0 : 0.0);
+}
+
+[numthreads(8, 8, 1)]
+void InitState(uint3 id : SV_DispatchThreadID)
+{
+    float bed = _Bed[id.xy].y;
+    _S1[id.xy] = float4(max(-bed, 0.0), 0.0, 0.0, bed);
+    _Foam1[id.xy] = float4(0.0, bed < 0.0 ? 1.0 : 0.0, 0.0, 0.0);
+}
+
+float4 At(int2 i) { return _S0.Load(int3(clamp(i, 0, _N - 1), 0)); }
+float SandAt(int2 i) { return _Bed[i].x; }
+float4 FoamAt(float2 uv) { return _Foam0.SampleLevel(sampler_LinearClamp, uv, 0); }
+#include "SolverCells.hlsl"
+
+[numthreads(8, 8, 1)] void Momentum(uint3 id : SV_DispatchThreadID) { _S1[id.xy] = MomentumCell(id.xy); }
+[numthreads(8, 8, 1)] void Continuity(uint3 id : SV_DispatchThreadID) { _S1[id.xy] = ContinuityCell(id.xy); }
+// Once per frame: what the beach shader draws. Foam is Swash's source terms with plain advection.
+[numthreads(8, 8, 1)]
+void Surface(uint3 id : SV_DispatchThreadID)
+{
+    float4 foam, surf;
+    SurfaceCell(id.xy, foam, surf);
+    _Foam1[id.xy] = foam;
+    _SurfOut[id.xy] = surf;
+}

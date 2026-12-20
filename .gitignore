@@ -1,0 +1,55 @@
+# Unity makes these itself
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+/BuildReport/
+/.utmp/
+/Assets/Unity.VisualScripting.Generated/
+/Assets/Unity.VisualScripting.Generated.meta
+*.csproj
+*.sln
+*.slnx
+*.apk
+*.aab
+*.unitypackage
+*.pidb
+*.booproj
+sysinfo.txt
+.vs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Altspace builds and uploads
+/AssetBundles/
+/AssetCache/
+/Assets/WebRoot/asset.world
+/Assets/WebRoot/asset.world.meta
+/*_BanterBuilder.log
+
+# Blender and Python
+*.blend1
+*.blend2
+__pycache__/
+
+# Third-party models and sounds whose licence is not confirmed: not published (see README)
+/Assets/QuestWater/Props/Shark.fbx
+/Assets/QuestWater/Props/Shark.png
+/Assets/QuestWater/World/Meshes/Shark*.asset
+/Assets/QuestWater/Props/Tentacle.bytes
+/Assets/QuestWater/Props/Tentacle.png
+/Assets/QuestWater/World/Meshes/Tentacle*.asset
+/Assets/QuestWater/World/Tentacle throw.anim
+/Assets/QuestWater/Sounds/Gull [123].wav
+/Assets/QuestWater/Props/Cocktail*.fbx
+/Assets/QuestWater/Props/Cocktail.png
+/Assets/QuestWater/World/Meshes/Cocktail*.asset
+/Assets/QuestWater/Props/Firewood.fbx
+/Assets/QuestWater/World/Meshes/Firewood.asset

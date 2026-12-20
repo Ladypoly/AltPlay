@@ -1,0 +1,195 @@
+// The solver, one cell at a time. The host gives At, SandAt, FoamAt, CellPosition and _N, _Dx, _Dt, _FrameDt, _Domain.
+#ifndef QUEST_WATER_CELLS
+#define QUEST_WATER_CELLS
+
+#define DRY 0.0004
+#define G 9.81
+#define WAVE_COURANT 0.66
+#define FLOW_COURANT_THIN 0.45
+#define FLOW_COURANT_DEEP 0.3
+
+// Depth that can actually pass a face, taken from the upstream side.
+float FaceDepth(float4 a, float4 b, float vel)
+{
+    float za = a.x + a.w, zb = b.x + b.w;
+    float up = vel > 0.0 ? za : (vel < 0.0 ? zb : max(za, zb));
+    return max(up - max(a.w, b.w), 0.0);
+}
+// Gravity on a face, lowered only where waves would outrun the time step.
+float FaceGravity(float4 a, float4 b, float k)
+{
+    float h = max(max(a.x + a.w, b.x + b.w) - max(a.w, b.w), 1e-4);
+    return min(G, WAVE_COURANT * WAVE_COURANT / (k * k * h));
+}
+
+float Friction(float speed, float hf)
+{
+    const float manning = 0.021;
+    // hf^(-4/3)
+    return 1.0 + _Dt * (G * manning * manning * speed * exp2(-1.3333333 * log2(hf)) + 3.0e-6 / (hf * hf));
+}
+float SpeedCap(float hf, float k)
+{
+    return min(lerp(FLOW_COURANT_THIN, FLOW_COURANT_DEEP, smoothstep(0.6, 1.5, hf)) / k, 3.2 * sqrt(G * (hf + 0.02)));
+}
+
+float4 MomentumCell(int2 i)
+{
+    float4 C = At(i), E = At(i + int2(1, 0)), W = At(i + int2(-1, 0)), S = At(i + int2(0, 1)), N = At(i + int2(0, -1));
+    if (C.x + E.x + S.x < DRY) return float4(C.x, 0, 0, C.w);
+    float4 EE = At(i + int2(2, 0)), SS = At(i + int2(0, 2)), SE = At(i + int2(1, 1)), NE = At(i + int2(1, -1)), SW = At(i + int2(-1, 1));
+
+    float k = _Dt / _Dx;
+    float headC = C.x + C.w;
+    float qxW = FaceDepth(W, C, W.y) * W.y;
+    float hE = FaceDepth(C, E, C.y);
+    float qxC = hE * C.y;
+    float qxE = FaceDepth(E, EE, E.y) * E.y;
+    float qzN = FaceDepth(N, C, N.z) * N.z;
+    float hS = FaceDepth(C, S, C.z);
+    float qzC = hS * C.z;
+    float qzS = FaceDepth(S, SS, S.z) * S.z;
+    float qzE = FaceDepth(E, SE, E.z) * E.z;
+    float qzNE = FaceDepth(NE, E, NE.z) * NE.z;
+    float qxS = FaceDepth(S, SE, S.y) * S.y;
+    float qxSW = FaceDepth(SW, S, SW.y) * SW.y;
+
+    // Viscosity on converging flow alone: takes out the jitter of short waves.
+    float calm = min(0.01, 0.07 * _Dx * _Dx / _Dt) * _Dt / (_Dx * _Dx);
+    float outC = qxC - qxW + qzC - qzN;
+    float outE = qxE - qxC + qzE - qzNE;
+    float outS = qxS - qxSW + qzS - qzC;
+
+    float u = 0.0;
+    if (hE > DRY && i.x < _N - 1)
+    {
+        float hm = max(0.5 * (C.x + E.x), 0.5 * hE);
+        float a = 0.5 * (qxW + qxC), b = 0.5 * (qxC + qxE), c = 0.5 * (qzN + qzNE), d = 0.5 * (qzC + qzE);
+        float adv = max(a, 0.0) * (C.y - W.y) + min(b, 0.0) * (E.y - C.y) + max(c, 0.0) * (C.y - N.y) + min(d, 0.0) * (S.y - C.y);
+        u = C.y - k * adv / max(hm, 0.004) - FaceGravity(C, E, k) * k * (E.x + E.w - headC)
+          + calm * smoothstep(0.015, 0.12, min(C.x, E.x)) * (outE - outC) / max(hm, 0.004);
+        float vm = 0.25 * (C.z + E.z + N.z + NE.z);
+        float hf = max(hm, 0.002);
+        u /= Friction(sqrt(u * u + vm * vm), hf);
+        float cap = SpeedCap(hf, k);
+        u = clamp(u, -cap, cap);
+    }
+    float v = 0.0;
+    if (hS > DRY && i.y < _N - 1)
+    {
+        float hm = max(0.5 * (C.x + S.x), 0.5 * hS);
+        float a = 0.5 * (qzN + qzC), b = 0.5 * (qzC + qzS), c = 0.5 * (qxW + qxSW), d = 0.5 * (qxC + qxS);
+        float adv = max(a, 0.0) * (C.z - N.z) + min(b, 0.0) * (S.z - C.z) + max(c, 0.0) * (C.z - W.z) + min(d, 0.0) * (E.z - C.z);
+        v = C.z - k * adv / max(hm, 0.004) - FaceGravity(C, S, k) * k * (S.x + S.w - headC)
+          + calm * smoothstep(0.015, 0.12, min(C.x, S.x)) * (outS - outC) / max(hm, 0.004);
+        float um = 0.25 * (C.y + S.y + W.y + SW.y);
+        float hf = max(hm, 0.002);
+        v /= Friction(sqrt(v * v + um * um), hf);
+        float cap = SpeedCap(hf, k);
+        v = clamp(v, -cap, cap);
+    }
+    return float4(C.x, u, v, C.w);
+}
+
+bool Finite(float x) { return (asuint(x) & 0x7f800000u) != 0x7f800000u; }
+
+float4 ContinuityCell(int2 i)
+{
+    float4 C = At(i), E = At(i + int2(1, 0)), S = At(i + int2(0, 1)), W = At(i + int2(-1, 0)), N = At(i + int2(0, -1));
+    if (i.x == 0) W.y = 0.0;
+    if (i.y == 0) N.z = 0.0;
+    float flow = FaceDepth(C, E, C.y) * C.y - FaceDepth(W, C, W.y) * W.y + FaceDepth(C, S, C.z) * C.z - FaceDepth(N, C, N.z) * N.z;
+    float4 s = C;
+    s.x = max(C.x - _Dt / _Dx * flow, 0.0);
+    // Sand above the sea drinks what stands on it, 2 mm a second: without this a thin film ran down the beach for ever.
+    s.x = max(s.x - 0.002 * _Dt * smoothstep(0.02, 0.3, C.w - SEA_LEVEL), 0.0);
+
+    // The rim follows the swell and swallows outgoing waves.
+    const float rim = 6.0;
+    float2 p = CellPosition(i);
+    float e = 0.5 * _Domain - max(abs(p.x), abs(p.y));
+    if (e < rim)
+    {
+        float q = 1.0 - e / rim;
+        float f = (1.0 - exp(-_Dt * 14.0 * q * q)) * smoothstep(0.1, 0.6, -C.w);
+        SeaSample w = SeaAt(p);
+        s.x = lerp(s.x, max(w.height + SEA_LEVEL - s.w, 0.0), f);
+        s.yz = lerp(s.yz, w.velocity, f);
+    }
+    if (!(Finite(s.x) && Finite(s.y) && Finite(s.z))) s = float4(max(SEA_LEVEL - s.w, 0.0), 0, 0, s.w);
+    return s;
+}
+
+void SurfaceCell(int2 i, out float4 foamOut, out float4 surfOut)
+{
+    float4 C = At(i), E = At(i + int2(1, 0)), S = At(i + int2(0, 1)), W = At(i + int2(-1, 0)), N = At(i + int2(0, -1));
+    float sand = SandAt(i);
+    float h = C.x, z = C.x + C.w;
+    float2 vel = 0.5 * float2(W.y + C.y, N.z + C.z);
+    float speed = length(vel);
+    float4 wet = float4(E.x > DRY, W.x > DRY, S.x > DRY, N.x > DRY);
+    float4 level = float4(E.x + E.w, W.x + W.w, S.x + S.w, N.x + N.w);
+    float4 beside = lerp(z.xxxx, level, wet);
+    float2 slope = float2(beside.x - beside.y, beside.z - beside.w) / (2.0 * _Dx);
+
+    float height = z, depth = h;
+    if (h <= DRY)
+    {
+        // The level next door carries on into dry cells, so the drawn waterline runs between cells.
+        float count = dot(wet, 1.0);
+        float around = count > 0.0 ? dot(wet, level) / count : sand;
+        bool stone = C.w > sand + 0.001;
+        depth = stone ? around - sand : min(around - sand, 0.0);
+        depth = count > 0.0 ? depth : -0.05;
+        height = sand + max(depth, 0.0);
+        slope = 0.0;
+    }
+
+    float rise = -(FaceDepth(C, E, C.y) * C.y - FaceDepth(W, C, W.y) * W.y + FaceDepth(C, S, C.z) * C.z - FaceDepth(N, C, N.z) * N.z) / _Dx;
+    float celerity = sqrt(G * max(h, 0.03));
+    float breaking = smoothstep(0.10, 0.36, rise / celerity) * smoothstep(0.10, 0.34, length(slope)) * smoothstep(0.004, 0.03, h);
+    float into = max(max(W.y, 0.0) * smoothstep(0.02, 0.10, E.w - z), max(-C.y, 0.0) * smoothstep(0.02, 0.10, W.w - z))
+               + max(max(N.z, 0.0) * smoothstep(0.02, 0.10, S.w - z), max(-C.z, 0.0) * smoothstep(0.02, 0.10, N.w - z));
+    float slam = smoothstep(0.45, 1.6, into) * smoothstep(0.01, 0.05, h);
+    float tip = (dot(1.0 - wet, 1.0) > 0.5 && h > DRY && rise > 0.0) ? smoothstep(0.25, 0.9, speed) : 0.0;
+
+#ifdef QW_WORLD
+    // Beside a post of the jetty, the only thing that stands so high out of the water, running water turns to foam.
+    float4 tall = float4(E.w, W.w, S.w, N.w) - z;
+    float post = max(max(tall.x, tall.y), max(tall.z, tall.w)) > 1.5 ? smoothstep(0.2, 1.0, speed) * smoothstep(0.02, 0.08, h) : 0.0;
+#else
+    float post = 0.0;
+#endif
+
+    float2 uv = (float2(i) + 0.5) / _N;
+    float2 back = uv - vel * (1.0 + 0.12 * breaking) * _FrameDt / _Domain;
+    float4 f = max(FoamAt(back), 0.0);
+    float wetSand = FoamAt(uv).y;
+    f.x += (breaking * 6.0 + slam * 1.6 + tip * 0.9 + post * 2.5) * _FrameDt;
+    f.z += smoothstep(0.35, 1.5, speed) * smoothstep(0.6, 0.03, h) * smoothstep(DRY, 0.01, h) * 1.1 * _FrameDt;
+    float pace = lerp(2.2, 1.0, smoothstep(0.0, 0.05, h));
+    f.x = min(f.x, 2.0);
+    f.x = max(f.x * exp(-_FrameDt * pace * (0.11 + 0.45 * f.x)) - 0.012 * _FrameDt, 0.0);
+    f.z = min(f.z, 1.0) * exp(-_FrameDt / lerp(1.2, 5.0, smoothstep(0.02, 0.5, h)));
+#ifdef QW_WORLD
+    // Dries in bites, one frame in eight: at 16 bits the small steps of every frame can get lost, and the sand would stay dark.
+    float bite = frac(sin(dot(float2(i), float2(12.9898, 78.233)) + frac(_Time.y * 0.731) * 91.7) * 43758.5453) < 0.125 ? 8.0 * _FrameDt : 0.0;
+    float dries = max(wetSand * exp(-bite / 22.0) - 0.004 * bite, 0.0);
+    // Rain wets all but the sand under the bar's roof. Less than full: full means washed by the sea, which levels what was dug.
+    if (length(CellPosition(i) - _Roof.xy) > _Roof.z) dries = lerp(dries, max(dries, 0.93), STORM * (1.0 - exp(-bite / 7.0)));
+    f.y = h > DRY ? 1.0 : dries;
+#else
+    f.y = h > DRY ? 1.0 : wetSand * exp(-_FrameDt / 30.0);
+#endif
+    f.w = max(breaking, 0.8 * slam);
+
+    // None at the rim: the far sea has no foam, and what gathered in the last cells stood there as a white line.
+    float2 place = CellPosition(i);
+    float inside = smoothstep(1.0, 6.0, 0.5 * _Domain - max(abs(place.x), abs(place.y)));
+    f.xz = min(f.xz, float2(2.0, 1.0) * inside);
+    f.w *= inside;
+
+    foamOut = f;
+    surfOut = float4(height, depth, slope);
+}
+#endif

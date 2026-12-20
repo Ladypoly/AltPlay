@@ -1,0 +1,266 @@
+// The beach as drawn, shared by the standalone app and the Altspace world.
+#include "QuestLook.hlsl"
+#include "Swell.hlsl"
+
+TEXTURE2D(_QWSurf);  // drawn height, signed depth, slope
+TEXTURE2D(_QWFoam);  // foam, wet sand, turbidity, breaking
+TEXTURE2D(_QWSand);  // sand height, slope, stone (above zero) or shadow (below)
+TEXTURE2D(_DetailTex);  SAMPLER(sampler_DetailTex);
+TEXTURE2D(_PatternTex); SAMPLER(sampler_PatternTex);
+#ifdef QW_WORLD
+    #define _QWDomain 72.0
+    #define _QWTime SwellClock()
+#else
+    float _QWDomain, _QWTime;
+#endif
+
+#if defined(QW_WORLD) && !defined(FAR_SEA)
+#include "World/Touch.hlsl"
+TEXTURE2D(_QWDig); // sand added or taken, firmness, slope
+
+// Dug sand is finer than the water: lays the water's level over it. Returns sand added, slope x, z; changes height and depth.
+float3 LayOver(float2 xz, inout float height, inout float depth, float4 base)
+{
+    float inside = DigInside(xz);
+    if (inside <= 0.0) return 0.0;
+    float4 dig = SAMPLE_TEXTURE2D_LOD(_QWDig, sampler_LinearClamp, DigUV(xz), 0) * inside;
+    float fine = base.x + dig.x, coarse = height - max(depth, 0.0);
+    // Cells far from water only say "dry": a hole there must not look filled.
+    float laid = depth + (coarse - fine) * (1.0 - saturate(base.w * 2.0 - 1.0)) - 20.0 * max(-depth - 0.03, 0.0);
+    depth = lerp(depth, laid, inside);
+    height = lerp(height, fine + max(laid, 0.0), inside * (1.0 - saturate(base.w * 2.0 - 1.0)));
+    return float3(dig.x, dig.zw);
+}
+#endif
+
+#ifdef QW_WORLD
+    #define SMOOTH_EDGE (_QWSetQuality > -0.5)
+    #define SMOOTH_ALL (_QWSetQuality > 0.5)
+#else
+    #define SMOOTH_EDGE true
+    #define SMOOTH_ALL false
+#endif
+// Rounded off between the water's cells (cubic, from four soft reads): plain soft reads show the 14 cm squares as steps along a front.
+float4 Rounded(Texture2D map, float2 uv)
+{
+    const float n = 512.0;
+    float2 p = uv * n - 0.5, i = floor(p), f = p - i, g = 1.0 - f;
+    float2 w0 = g * g * g / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3;
+    float2 low = w0 + w1, high = w2 + w3, a = (i - 0.5 + w1 / low) / n, b = (i + 1.5 + w3 / high) / n;
+    return low.y * (low.x * SAMPLE_TEXTURE2D_LOD(map, sampler_LinearClamp, a, 0) + high.x * SAMPLE_TEXTURE2D_LOD(map, sampler_LinearClamp, float2(b.x, a.y), 0))
+         + high.y * (low.x * SAMPLE_TEXTURE2D_LOD(map, sampler_LinearClamp, float2(a.x, b.y), 0) + high.x * SAMPLE_TEXTURE2D_LOD(map, sampler_LinearClamp, b, 0));
+}
+
+struct Attributes { float3 pos : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
+struct Varyings
+{
+    float4 cs : SV_POSITION;
+    float3 ws : TEXCOORD0;
+#ifdef FAR_SEA
+    half2 slope : TEXCOORD1;
+#else
+    half steep : TEXCOORD1;
+#endif
+    UNITY_VERTEX_OUTPUT_STEREO
+};
+
+// A wave never closes over the eyes: near them the water is pressed down to a hollow just below. The sea is one layer
+// with nothing under it, so from below there would only be wrong colours. Both eyes use the point between them.
+float BelowEyes(float3 p, float depth)
+{
+#if defined(USING_STEREO_MATRICES)
+    float3 eye = 0.5 * (unity_StereoWorldSpaceCameraPos[0] + unity_StereoWorldSpaceCameraPos[1]);
+#else
+    float3 eye = GetCameraPositionWS();
+#endif
+    float top = eye.y - 0.25 + 0.4 * length(p.xz - eye.xz);
+    return p.y - clamp(p.y - top, 0.0, max(depth, 0.0));
+}
+
+Varyings Vert(Attributes v)
+{
+    Varyings o = (Varyings)0;
+#if defined(QW_WORLD) && defined(FAR_SEA)
+    SwellNow();
+#endif
+    UNITY_SETUP_INSTANCE_ID(v);
+    UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+    float3 p = v.pos;
+#ifdef FAR_SEA
+    float away = max(max(abs(p.x), abs(p.z)) - 0.5 * _QWDomain, 0.0);
+    float keep = exp(-away / 220.0);
+    SeaSample s = SeaAt(p.xz);
+    p.y += s.height * keep + SEA_LEVEL;
+    o.slope = s.slope * keep;
+    p.y = BelowEyes(p, 2.0);
+#else
+    float2 at = p.xz / _QWDomain + 0.5;
+    float4 drawn;
+    UNITY_BRANCH
+    if (SMOOTH_EDGE) drawn = Rounded(_QWSurf, at);
+    else drawn = SAMPLE_TEXTURE2D_LOD(_QWSurf, sampler_LinearClamp, at, 0);
+    o.steep = half(smoothstep(0.2, 0.6, length(drawn.zw)));
+    #ifdef QW_WORLD
+    LayOver(p.xz, drawn.x, drawn.y, SAMPLE_TEXTURE2D_LOD(_QWSand, sampler_LinearClamp, at, 0));
+    #endif
+    #ifdef QW_WORLD
+    // Towards its rim it takes the very height of the far sea, so that both meet. Below the rim hangs an apron (y = -1): whoever
+    // swims out there looks at the seam from the other side.
+    float rim = smoothstep(31.0, 35.5, max(abs(p.x), abs(p.z)));
+    UNITY_BRANCH
+    if (rim > 0.0)
+    {
+        SwellNow();
+        drawn.xy = lerp(drawn.xy, float2(SeaAt(p.xz).height + SEA_LEVEL, 2.0), rim);
+    }
+    float apron = p.y;
+    p.y = drawn.x;
+    p.y = BelowEyes(p, drawn.y) + apron;
+    #else
+    p.y = drawn.x;
+    p.y = BelowEyes(p, drawn.y);
+    #endif
+#endif
+    o.ws = p;
+    o.cs = TransformWorldToHClip(p);
+    return o;
+}
+
+half4 Frag(Varyings i) : SV_Target
+{
+    UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+#ifdef FAR_SEA
+    // Never true. But a shader that may drop pixels does not fill the coarse depth buffer (LRZ) of the Quest's graphics chip. Filled by
+    // the far sea it turned away the far sea itself and the sky behind it: whole triangles stayed in the camera's plain blue.
+    clip(i.ws.y + 1000.0);
+#endif
+    float3 fromEye = i.ws - GetCameraPositionWS();
+    float dist = length(fromEye);
+    half3 V = half3(-fromEye / dist);
+    float2 xz = i.ws.xz;
+
+    half2 r1 = SAMPLE_TEXTURE2D(_DetailTex, sampler_DetailTex, xz * 0.31 + _QWTime * float2(76.0 / 3600.0, 122.0 / 3600.0)).xy * 2.0h - 1.0h;
+    half2 r2 = SAMPLE_TEXTURE2D(_DetailTex, sampler_DetailTex, xz.yx * 0.083 + _QWTime * float2(-40.0 / 3600.0, 58.0 / 3600.0)).xy * 2.0h - 1.0h;
+
+#ifdef FAR_SEA
+    half depth = 2.2h + half(SEA_LEVEL);
+    half2 slope = i.slope;
+    half foam = 0.0h, wet = 1.0h, turbid = 0.0h;
+    half2 sandSlope = 0.0h;
+    half grain = 0.5h, contact = 0.0h, lit = 1.0h;
+#else
+    float2 uv = xz / _QWDomain + 0.5;
+    float4 base = SAMPLE_TEXTURE2D(_QWSand, sampler_LinearClamp, uv);
+    // The water's cells are 14 cm wide and show as steps along the waterline: shift the lookup by a
+    // fixed noise, so the edge wanders like a real one. Costs one texture read, no overdraw.
+    half3 ragged = SAMPLE_TEXTURE2D(_PatternTex, sampler_PatternTex, xz * 0.19).xyz;
+    half grain = ragged.x;
+    uv += (float2)(ragged.yz - 0.5h) * (0.26 / _QWDomain) * smoothstep(-0.45, -0.1, base.x) * (1.0h - i.steep); // only where waves run out, and not on a front: there it tore the edge to dots
+    float4 surf = SAMPLE_TEXTURE2D_LOD(_QWSurf, sampler_LinearClamp, uv, 0);
+    half4 state = half4(SAMPLE_TEXTURE2D_LOD(_QWFoam, sampler_LinearClamp, uv, 0));
+    UNITY_BRANCH
+    if (SMOOTH_ALL)
+    {
+        surf = Rounded(_QWSurf, uv);
+        state = half4(Rounded(_QWFoam, uv));
+    }
+    else if (SMOOTH_EDGE && surf.y > -0.06 && surf.y < 0.3) // only beside a waterline, so that open water and dry sand cost nothing more
+        surf = lerp(Rounded(_QWSurf, uv), surf, smoothstep(0.2, 0.3, surf.y));
+    half foam = state.x, wet = state.y, turbid = state.z;
+    half2 sandSlope = half2(base.yz);
+    half contact = 0.0h, lit = 1.0h;
+    #ifdef QW_WORLD
+    lit = half(1.0 - 0.85 * saturate(-base.w)); // baked: shadow of palms and bar
+    contact = half(saturate(base.w * 2.0)); // baked: close to a stone
+    wet = max(wet, 0.7h * contact);
+    float3 dug = LayOver(xz, surf.x, surf.y, base);
+    sandSlope += half2(dug.yz);
+    wet = max(wet, half(0.65 * smoothstep(0.02, 0.15, -dug.x))); // damp below the surface
+    #endif
+    half depth = half(surf.y);
+    half2 slope = half2(surf.zw);
+#endif
+    half deep = max(depth, 0.0h);
+    // Thin water fades into the wet sand instead of ending in a line.
+    // On a steep front that is less than a pixel: then over a pixel and a half.
+    half cover = smoothstep(0.0h, 0.03h + min(1.5h * fwidth(depth), 0.12h), depth - 0.008h * grain);
+
+    // Sand, looked up where the bent ray meets the bottom.
+    float2 bent = xz - (float2)V.xz * (0.55 * deep / (max(V.y, 0.0h) + 0.45));
+    half3 pattern = SAMPLE_TEXTURE2D(_PatternTex, sampler_PatternTex, bent * 0.47).xyz;
+    half3 sand = half3(0.60, 0.47, 0.32) * (0.72h + 0.42h * pattern.y + 0.22h * (pattern.z - 0.5h));
+    sand = lerp(sand, sand * (0.27h + 0.38h * sand), saturate(wet)); // wet: darker and richer
+    sand *= 1.0h - 0.5h * contact * contact;
+    half3 sandN = normalize(half3(-sandSlope.x - 0.25h * (pattern.y - 0.5h), 1.0h, -sandSlope.y - 0.25h * (pattern.z - 0.5h)));
+    half3 sandLit = sand * (SUN_COLOR * lit * saturate(dot(sandN, SUN_DIR)) + SKY_AMBIENT);
+    #if defined(QW_WORLD) && !defined(FAR_SEA)
+    UNITY_BRANCH
+    if (NIGHT > 0.02) sandLit += sand * FireLight(i.ws, sandN);
+    #endif
+
+    // Textures first: they cannot be read inside a branch.
+    half ripple = 0.16h * smoothstep(0.0h, 0.35h, deep) * half(SEA_WIND);
+    half2 s = slope + (r1 * 0.6h + r2) * ripple;
+    half caustic = 0.3h;
+    UNITY_BRANCH
+    if (SMOOTH_EDGE) caustic = SAMPLE_TEXTURE2D(_DetailTex, sampler_DetailTex, bent * 0.22 + s * 0.2 + _QWTime * (47.0 / 3600.0)).z;
+    half lace = SAMPLE_TEXTURE2D(_PatternTex, sampler_PatternTex, xz * 0.62 + s * 0.15 + (r1 + r2) * 0.07).x;
+    half blur = min(0.7h * fwidth(lace), 0.3h);
+    half3 water = 0.0h, foamLit = 0.0h, ground = 0.0h;
+    half white = 0.0h;
+
+    UNITY_BRANCH
+    if (depth > -0.005h || foam > 0.05h) // dry sand skips all of this
+    {
+        half3 N = normalize(half3(-s.x, 1.0h, -s.y));
+        // A ripple tilted away from the eye cannot be seen; left as it is, it mirrors the dark sky overhead in full.
+        N = normalize(N + V * max(0.08h - dot(N, V), 0.0h));
+        half NV = saturate(dot(N, V));
+        half inv = 1.0h - NV;
+        half fresnel = 0.02h + 0.98h * inv * inv * inv * inv * inv;
+        half3 R = reflect(-V, N);
+        R.y = abs(R.y);
+
+        half3 floorLit = sandLit * (0.75h + 1.1h * caustic * smoothstep(0.03h, 0.3h, deep) * exp(-0.6h * deep));
+        half path = deep * (1.0h + 1.0h / (max(V.y, 0.0h) + 0.35h));
+        half3 through = exp(-path * half(SEA_MURK) * half3(0.62, 0.135, 0.10));
+        half3 body = lerp(half3(0.015, 0.20, 0.235), half3(0.33, 0.29, 0.20), 0.6h * turbid) * WEATHER_TINT;
+        water = lerp(body, floorLit, through);
+        // Full precision: so narrow a lobe shows steps in 16 bits.
+        float lobe = saturate(dot(normalize(float3(R)), normalize(float3(SUN_DIR))));
+        half sun = half(pow(lobe, 900.0));
+        water = lerp(water, SkyColor(R), fresnel) + SUN_COLOR * 1.6h * sun;
+
+        // Foam: density decides how far the lace closes.
+#ifndef FAR_SEA
+        // A lip of foam rides on the very edge of the water.
+        foam += 0.38h * smoothstep(-0.004h, 0.006h, depth) * (1.0h - smoothstep(0.012h, 0.045h, depth)) * smoothstep(0.9h, 1.0h, wet);
+#endif
+        half open = 1.0h - saturate(foam * 0.95h);
+        // On the steep face of a breaker the lace, laid on from above, is drawn out into spikes: blur it there.
+        half steep = smoothstep(0.25h, 0.8h, length(slope));
+        lace = lerp(lace, 0.55h, 0.8h * steep);
+        white = smoothstep(open - 0.2h * steep - blur, open + 0.28h + 0.3h * steep + blur, lace) * smoothstep(0.05h, 0.35h, foam);
+        foamLit = half3(0.86, 0.88, 0.88) * (0.62h + 0.28h * lace + 0.2h * pattern.y) * (SUN_COLOR * 0.45h * saturate(dot(N, SUN_DIR) + 0.25h) + SKY_AMBIENT);
+
+    }
+
+    // Wet sand keeps a thin film of sky.
+    UNITY_BRANCH
+    if (cover < 1.0h) // not where water hides it
+    {
+        half filmInv = 1.0h - saturate(dot(sandN, V));
+        half shine = saturate(wet * 1.4h - 0.5h) * (1.0h - 0.5h * contact);
+        shine *= saturate(sandN.y * 1.6h - 0.3h); // water runs off a steep side
+        half film = shine * (0.02h + 0.8h * filmInv * filmInv * filmInv * filmInv);
+        half3 mirrored = reflect(-V, sandN);
+        ground = lerp(sandLit, SkyColor(half3(mirrored.x, abs(mirrored.y), mirrored.z)), film);
+        ground += SUN_COLOR * (lit * shine * 0.22h * half(pow(saturate(dot(normalize(float3(mirrored)), normalize(float3(SUN_DIR)))), 60.0)));
+
+    }
+
+    half3 col = lerp(ground, water, cover);
+    col = lerp(col, foamLit, white * 0.94h);
+    col = Haze(col, fromEye, half(1.0 - exp(-dist * 0.0016)));
+    return half4(Tone(col), 1.0h);
+}
