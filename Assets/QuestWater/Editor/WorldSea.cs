@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using BS;
 using BS.VisualScripting;
 using TMPro;
@@ -58,10 +60,10 @@ namespace QuestWater.EditorTools
                 Button(row.transform, "-", "Buttonminus", new Vector3(-0.14f, y, 0), 0.13f, less, hover);
                 Button(row.transform, "+", "Buttonplus", new Vector3(0.68f, y, 0), 0.13f, more, hover);
                 foreach (Transform b in row.transform) b.localScale = new Vector3(0.88f, 0.86f, 1);
-                if (name != "Weather") continue;
-                string[] modes = { "SUN", "SUNSET", "CLOUDS", "STORM", "NIGHT" };
+                string[] modes = name == "Weather" ? new[] { "SUN", "SUNSET", "CLOUDS", "STORM", "NIGHT" } : name == "Quality" ? new[] { "FAST", "NORMAL", "FINE" } : null;
+                if (modes == null) continue;
                 for (int k = 0; k < modes.Length; k++)
-                    Label(board, $"<b>{modes[k]}</b>", new Vector3(0.27f + 0.124f * (k - 2), y - 0.051f, -0.0135f), new Vector2(0.14f, 0.04f), 0.21f, Ink, TextAlignmentOptions.Center);
+                    Label(board, $"<b>{modes[k]}</b>", new Vector3(0.27f + 0.62f * ((k + 0.5f) / modes.Length - 0.5f), y - 0.051f, -0.0135f), new Vector2(0.14f, 0.04f), 0.21f, Ink, TextAlignmentOptions.Center);
             }
             // Comes right after the rows: they find it by its number.
             var self = new GameObject("Sets Auto");
@@ -244,6 +246,59 @@ namespace QuestWater.EditorTools
             off.difference.ConnectToValid(set.inputParameters[1]);
             now.assigned.ConnectToValid(set.enter);
             return SaveGraph("Sea" + name, g);
+        }
+
+        /// <summary>
+        /// What else the fast picture leaves out, for a Quest 2 or a full beach: half the points of sand and water each way, the simpler
+        /// shapes of all that has them, and the plants and gulls. Only for this player.
+        /// </summary>
+        static void Details()
+        {
+            var row = GameObject.Find("Sets Quality");
+            var beach = GameObject.Find("Beach").transform;
+            var kept = Vars(row);
+            kept.Set("next detail", 0f);
+            kept.Set("plain", 0f);
+            AotList Listed(IEnumerable<object> things) { var all = new AotList(); foreach (object o in things) all.Add(o); return all; }
+            var every = UnityEngine.Object.FindObjectsByType<MeshRenderer>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+            kept.Set("finer", Listed(every.Where(r => r.name == "What grows here" || r.name.StartsWith("Plants ") || r.name == "Gulls that circle").Select(r => r.gameObject).Append(beach.Find("Fine").gameObject)));
+            kept.Set("coarser", Listed(new[] { beach.Find("Coarse").gameObject }));
+            kept.Set("levels", Listed(UnityEngine.Object.FindObjectsByType<LODGroup>(FindObjectsInactive.Exclude, FindObjectsSortMode.None).Where(l => l.lodCount > 1)));
+            Run(row, DetailGraph());
+        }
+
+        static ScriptGraphAsset DetailGraph()
+        {
+            var g = new FlowGraph { title = "Fast or not", summary = "Changes over what the fast picture leaves out." };
+            var fast = Ask(g, Global(g, "_QWSetQuality", -600, 300), false, -0.5f, 0, 0);
+            Often(g, "next detail", 0.25f, -1500, 0).ConnectToValid(fast.enter);
+            void To(ControlOutput from, bool plain, float y)
+            {
+                var news = Ask(g, KeptAs(g, "plain", 100, y + 200), !plain, 0.5f, 400, y);
+                from.ConnectToValid(news.enter);
+                var s = new Steps(g, news.ifTrue, 700);
+                var keep = Keep(g, "plain", Plain(g, plain ? 1 : 0, 600, y + 200), s.x, y);
+                s.Next(keep.assign, keep.assigned);
+                ForEach Each(string list)
+                {
+                    var each = Add(g, new ForEach(), s.x, y);
+                    Kept(g, list, s.x - 200, y + 200).ConnectToValid(each.collection);
+                    s.Next(each.enter, each.exit);
+                    return each;
+                }
+                foreach (var (list, on) in new[] { ("finer", !plain), ("coarser", plain) })
+                {
+                    var each = Each(list);
+                    var show = Call(g, typeof(GameObject), "SetActive", s.x, y - 300, each.currentItem, on);
+                    each.body.ConnectToValid(show.enter);
+                }
+                var level = Each("levels");
+                var force = Call(g, typeof(LODGroup), "ForceLOD", s.x, y - 300, level.currentItem, plain ? 1 : -1);
+                level.body.ConnectToValid(force.enter);
+            }
+            To(fast.ifTrue, true, -600);
+            To(fast.ifFalse, false, 600);
+            return SaveGraph("Fast or not", g);
         }
 
         /// <summary>Tells another row of the board something.</summary>

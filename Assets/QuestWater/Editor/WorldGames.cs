@@ -14,7 +14,7 @@ namespace QuestWater.EditorTools
     public static partial class WorldSetup
     {
         /// <summary>How far a thing's origin swims above the water, in metres; for all others 0.</summary>
-        static readonly Dictionary<string, float> Lift = new() { ["Beach ball"] = 0.12f, ["Red swim ring"] = -0.03f, ["Teal swim ring"] = -0.03f, ["Surfboard"] = -0.02f };
+        static readonly Dictionary<string, float> Lift = new() { ["Beach ball"] = 0.12f, ["Red swim ring"] = 0.08f, ["Teal swim ring"] = 0.08f, ["Surfboard"] = 0.08f };
 
         static Transform[] Games(Color[] sand)
         {
@@ -84,6 +84,7 @@ namespace QuestWater.EditorTools
                 body.angularDamping = 4; // the graphs turn it level: frozen, it kept for good any tilt it was let go with
                 var seat = Seat(o, "Ride", at, 0, size);
                 Set(seat, "useExitPosition", p => p.boolValue = false);
+                Set(seat, "unseatOnMove", p => p.boolValue = false); // the stick steers; a jump gets off
                 seat.Pose = pose;
                 Run(o.gameObject, rides);
                 var kept = o.GetComponent<Variables>().declarations;
@@ -103,7 +104,7 @@ namespace QuestWater.EditorTools
                 var ring = Thing(world, name, file, OnSand(sand, x, z) + Vector3.up * 0.13f, Quaternion.Euler(0, yaw, 0), 3, 120, null);
                 Hoop(ring, 0.37f, 0.125f, 8, false, slippery);
                 foreach (float side in new[] { -1f, 1f }) Grip(ring, new Vector3(0.5f * side, 0, 0), Quaternion.Euler(90, 0, 0), 0.3f, 0.03f);
-                Ridden(ring, inRing, new Vector3(0, 0.02f, 0), new Vector3(0.9f, 0.5f, 0.9f), 0.9f);
+                Ridden(ring, inRing, new Vector3(0, 0.02f, 0), new Vector3(0.9f, 0.5f, 0.9f), 1.6f);
             }
             var astride = new SeatPose
             {
@@ -117,7 +118,7 @@ namespace QuestWater.EditorTools
                 var flat = Shape<BoxCollider>(board, "Body", new Vector3(0, 0, -0.05f), Quaternion.identity, slippery);
                 flat.size = new Vector3(0.46f, 0.08f, 1.8f);
                 foreach (float side in new[] { -1f, 1f }) Grip(board, new Vector3(0.265f * side, 0, 0.05f), Quaternion.Euler(90, 0, 0), 0.5f, 0.03f);
-                Ridden(board, astride, new Vector3(0, 0.045f, 0.42f), new Vector3(0.55f, 0.45f, 0.7f), 2f); // in front: alone, or as the surfer's guest
+                Ridden(board, astride, new Vector3(0, 0.045f, 0.45f), new Vector3(0.5f, 0.2f, 0.6f), 3f); // in front: alone, or as the surfer's guest
                 Surfed(board);
             }
 
@@ -152,7 +153,7 @@ namespace QuestWater.EditorTools
             for (int row = 0, n = 0; row < 3; row++)
                 for (int i = 0; i < 3 - row; i++, n++)
                 {
-                    var can = Thing(stall, "Can " + (n + 1), n % 2 == 0 ? "Can" : "Canteal", new Vector3((i - (2 - row) / 2f) * 0.112f, 0.8005f + 0.1385f * row, 0), Quaternion.Euler(0, 40 * n, 0), 0.12f, 15, "Can");
+                    var can = Thing(stall, "Can " + (n + 1), n % 2 == 0 ? "Can" : "Canteal", new Vector3((i - (2 - row) / 2f) * 0.112f, 0.8005f + 0.1385f * row, 0), Quaternion.Euler(0, 40 * n, 0), 0.12f, 120, "Can");
                     var shape = Shape<BoxCollider>(can, "Body", new Vector3(0, 0.069f, 0), Quaternion.Euler(0, -40 * n, 0));
                     shape.size = new Vector3(0.086f, 0.138f, 0.086f); // a box stands more quietly in a heap than a round one
                     Grip(can, new Vector3(0, 0.069f, 0), Quaternion.identity, 0.12f, 0.042f);
@@ -163,9 +164,32 @@ namespace QuestWater.EditorTools
             var nuts = Table("Coconut table", 6.9f, 4.4f, 80);
             for (int i = 0; i < 4; i++)
             {
-                var nut = Thing(nuts, "Coconut " + (i + 1), "Coconut", new Vector3(0.18f * (i - 1.5f), 0.782f, 0), Quaternion.Euler(-60, 50 * i, 0), 0.6f, 25, "Knock");
+                var nut = Thing(nuts, "Coconut " + (i + 1), "Coconut", new Vector3(0.18f * (i - 1.5f), 0.782f, 0), Quaternion.Euler(-60, 50 * i, 0), 0.6f, 120, "Knock");
                 Round(nut, 0.08f, null);
                 Aimed(nut, heap, 0.2f, false);
+            }
+            {
+                // All nuts thrown: ten seconds later cans and nuts stand as at first.
+                var round = Vars(stall.gameObject);
+                var things = Enumerable.Range(1, 4).Select(i => GameObject.Find("Coconut " + i)).Concat(Enumerable.Range(1, 6).Select(i => GameObject.Find("Can " + i))).ToArray();
+                AotList all = new(), homes = new(), turns = new();
+                foreach (var o in things) { all.Add(o.GetComponent<Rigidbody>()); homes.Add(o.transform.position); turns.Add(o.transform.rotation); }
+                round.Set("things", all);
+                round.Set("homes", homes);
+                round.Set("turns", turns);
+                for (int i = 0; i < 4; i++) { round.Set("nut " + i, things[i]); }
+                var says = ThrownGraph();
+                foreach (var nut in things.Take(4))
+                {
+                    var its = Vars(nut);
+                    its.Set("rack", nut.transform.position);
+                    its.Set("thrown", 0f);
+                    its.Set("next thrown", 0f);
+                    Run(nut, says);
+                }
+                round.Set("next round", 0f);
+                round.Set("since", 0f);
+                Run(stall.gameObject, RoundGraph());
             }
 
             // ---------------- rings and pegs
@@ -227,10 +251,73 @@ namespace QuestWater.EditorTools
             return SaveGraph("Sound of a hit", g);
         }
 
-        /// <summary>Who sits on it goes where they look, in the water only; the waves push on top of that.</summary>
+        /// <summary>On a nut: it lies somewhere else and nobody has it in hand. Only its own graph can ask who holds it.</summary>
+        static ScriptGraphAsset ThrownGraph()
+        {
+            var g = new FlowGraph { title = "Thrown", summary = "Whether this nut was thrown." };
+            var held = AskWhether(g, Add(g, new HolderId(), 0, 200).isHeld, 200, 0);
+            Often(g, "next thrown", 0.2f, -1200, 0).ConnectToValid(held.enter);
+            var no = Keep(g, "thrown", Plain(g, 0, 700, -200), 900, -300);
+            held.ifTrue.ConnectToValid(no.assign);
+            var gone = Ask(g, Do(g, typeof(Vector3), "Distance", 350, 200, Kept(g, "rack", 150, 300), Of(g, typeof(Transform), "position", 150, 400)), true, 0.7f, 550, 0);
+            held.ifFalse.ConnectToValid(gone.enter);
+            gone.ifFalse.ConnectToValid(no.assign);
+            gone.ifTrue.ConnectToValid(Keep(g, "thrown", Plain(g, 1, 700, 300), 900, 200).assign);
+            return SaveGraph("Nut thrown", g);
+        }
+
+        static ScriptGraphAsset RoundGraph()
+        {
+            var g = new FlowGraph { title = "Coconut shy", summary = "Ten seconds after the last nut is thrown, all stands again. Each player's machine puts it back; the owner's counts." };
+            ValueOutput Now(float x, float y) => Of(g, typeof(Time), "time", x, y);
+            var s = new Steps(g, Often(g, "next round", 0.25f, -1500, 0), 0);
+            var wait = Keep(g, "since", Now(0, -1300), 300, -1500);
+            for (int i = 0; i < 4; i++)
+            {
+                var is_ = Add(g, new GetVariable { kind = VariableKind.Object }, s.x - 400, 200);
+                is_.name.SetDefaultValue("thrown");
+                Kept(g, "nut " + i, s.x - 600, 300).ConnectToValid(is_.@object);
+                var thrown = Ask(g, Sum(g, is_.value, 1, 0, s.x - 250, 200), true, 0.5f, s.x, 0);
+                thrown.ifFalse.ConnectToValid(wait.assign);
+                s.Next(thrown.enter, thrown.ifTrue);
+                s.x += 500;
+            }
+            var over = Ask(g, Less(g, Now(s.x - 400, 200), KeptAs(g, "since", s.x - 400, 300), s.x - 200, 200), true, 10f, s.x, 0);
+            s.Next(over.enter, over.ifTrue);
+            var again = Keep(g, "since", Now(s.x - 200, 200), s.x, 0);
+            s.Next(again.assign, again.assigned);
+            var each = Add(g, new ForEach(), s.x, 0);
+            Kept(g, "things", s.x - 200, 200).ConnectToValid(each.collection);
+            s.Next(each.enter, each.exit);
+            ValueOutput Item(string list, float x, float y)
+            {
+                var item = Add(g, new GetListItem(), x, y);
+                Kept(g, list, x - 200, y).ConnectToValid(item.list);
+                each.currentIndex.ConnectToValid(item.index);
+                return item.item;
+            }
+            var b = new Steps(g, each.body, s.x + 300);
+            foreach (string still in new[] { "linearVelocity", "angularVelocity" })
+            {
+                var stop = Add(g, new SetMember(new Member(typeof(Rigidbody), still)), b.x, -600);
+                each.currentItem.ConnectToValid(stop.target);
+                stop.valueInputs[stop.input.key].SetDefaultValue(Vector3.zero);
+                b.Next(stop.assign, stop.assigned);
+            }
+            foreach (var (what, list) in new[] { ("position", "homes"), ("rotation", "turns") })
+            {
+                var put = Add(g, new SetMember(new Member(typeof(Rigidbody), what)), b.x, -600);
+                each.currentItem.ConnectToValid(put.target);
+                Item(list, b.x - 200, -300).ConnectToValid(put.input);
+                b.Next(put.assign, put.assigned);
+            }
+            return SaveGraph("Coconut shy", g);
+        }
+
+        /// <summary>Who sits on it paddles with the left stick or WASD, in the water only; the waves push on top of that.</summary>
         static ScriptGraphAsset RideGraph()
         {
-            var g = new FlowGraph { title = "Rides the waves", summary = "A float under this player turns and goes where they look." };
+            var g = new FlowGraph { title = "Rides the waves", summary = "A float under this player goes as they steer it, with the left stick or WASD." };
             Type body = typeof(Rigidbody);
             var sits = AskWhether(g, Of(g, typeof(BSSeat), "IsOccupiedByLocalPlayer", -600, 300, Kept(g, "seat", -800, 300)), -300, 0);
             Often(g, "next ride", Tick, -1500, 0).ConnectToValid(sits.enter);
@@ -256,23 +343,22 @@ namespace QuestWater.EditorTools
             says.exit.ConnectToValid(theirs.enter);
             theirs.ifFalse.ConnectToValid(dry.enter);
             var s = new Steps(g, dry.ifFalse, 300);
-            var off = Do(g, typeof(Mathf), "DeltaAngle", s.x, 300, Of(g, typeof(Vector3), "y", s.x - 200, 300, Of(g, typeof(Transform), "eulerAngles", s.x - 400, 300)),
-                Of(g, typeof(Vector3), "y", s.x - 200, 450, Of(g, typeof(Quaternion), "eulerAngles", s.x - 400, 450, Add(g, new GetLocalUserState(), s.x - 600, 450).userRotation)));
             s.x += 300;
             var turn = Triple(g, s.x, 0);
             Upright(g, "x", s.x - 200, 900).ConnectToValid(turn.inputParameters[0]);
-            Do(g, typeof(Mathf), "Clamp", s.x - 100, 300, Times(g, off, null, 1 / 70f, s.x - 200, 300), -0.7f, 0.7f).ConnectToValid(turn.inputParameters[1]);
+            Times(g, Steered(g, "X", s.x - 300, 300), null, 1.1f, s.x - 100, 300).ConnectToValid(turn.inputParameters[1]);
             Upright(g, "z", s.x - 200, 1200).ConnectToValid(turn.inputParameters[2]);
             s.Next(turn.enter, turn.exit);
             var spin = Add(g, new SetMember(new Member(body, "angularVelocity")), s.x, 0);
             turn.result.ConnectToValid(spin.input);
             s.Next(spin.assign, spin.assigned);
-            // Not out to where the tentacle waits.
-            var near = Ask(g, Of(g, typeof(Vector3), "z", s.x - 200, 300, Of(g, body, "position", s.x - 400, 300)), true, -18.5f, s.x, 0);
+            // Not out to where the tentacle waits, but always back from there.
+            var inward = Times(g, Of(g, typeof(Vector3), "z", s.x - 500, 500, Of(g, typeof(Transform), "forward", s.x - 700, 500)), Steered(g, "Y", s.x - 500, 650), 100, s.x - 300, 500);
+            var near = Ask(g, Plus(g, Of(g, typeof(Vector3), "z", s.x - 200, 300, Of(g, body, "position", s.x - 400, 300)), Do(g, typeof(Mathf), "Max", s.x - 150, 500, inward, 0f), s.x - 50, 300), true, -18.5f, s.x, 0);
             s.Next(near.enter, near.ifTrue);
             s.x += 400;
             var push = Triple(g, s.x, 0);
-            ValueOutput Ahead(string axis, float y) => Times(g, Of(g, typeof(Vector3), axis, s.x - 400, y, Of(g, typeof(Transform), "forward", s.x - 600, y)), Times(g, KeptAs(g, "speed", s.x - 500, y + 120), null, 0.3f, s.x - 300, y + 120), 1, s.x - 150, y);
+            ValueOutput Ahead(string axis, float y) => Times(g, Of(g, typeof(Vector3), axis, s.x - 400, y, Of(g, typeof(Transform), "forward", s.x - 600, y)), Times(g, KeptAs(g, "speed", s.x - 500, y + 120), Steered(g, "Y", s.x - 500, y + 200), 0.3f, s.x - 300, y + 120), 1, s.x - 150, y);
             Ahead("x", 300).ConnectToValid(push.inputParameters[0]);
             Give(push, 1, 0f);
             Ahead("z", 600).ConnectToValid(push.inputParameters[2]);

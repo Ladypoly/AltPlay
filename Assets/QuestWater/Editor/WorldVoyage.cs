@@ -24,8 +24,9 @@ namespace QuestWater.EditorTools
         };
         // The green mountain behind the palm island: to be reached on foot from there, if the shark lets one.
         static readonly Vector2 GreatAt = new(-145, -215);
-        // Metres a second for each metre it is pulled: the beach's, and those of the islands, which have to reach home.
-        static (float slingOut, float slingUp) Power(int number) => number == 0 ? (4.4f, 3.6f) : (5.8f, 4.8f);
+        const float SlingMost = 9; // metres it can be pulled, and no further
+        // Metres a second for each metre it is pulled. All the way, the beach's ends in the sea some 15 m before the palm island; those of the islands reach home.
+        static (float slingOut, float slingUp) Power(int number) => number switch { 0 => (2.8f, 2.3f), 1 => (3.25f, 2.66f), _ => (3.5f, 2.9f) };
         const string SlingWord = "beachsling", SharkWord = "beachshark", PartWord = "beachparts";
 
         static void Voyage()
@@ -37,6 +38,9 @@ namespace QuestWater.EditorTools
             GreatIsland(sand);
             Sharks();
             PartedSea();
+            Steering();
+            SoftGrips();
+            Details();
         }
 
         // ---------------------------------------------------------------- islands
@@ -307,6 +311,12 @@ namespace QuestWater.EditorTools
             var body = pouch.GetComponent<Rigidbody>();
             (body.useGravity, body.linearDamping, body.angularDamping) = (false, 3, 5);
             Set(pouch.GetComponent<BSSyncedObject>(), "resetAfterSeconds", p => p.floatValue = 20);
+            // The bands give no more than so far.
+            var ends = pouch.gameObject.AddComponent<ConfigurableJoint>();
+            ends.autoConfigureConnectedAnchor = false;
+            (ends.anchor, ends.connectedAnchor) = (Vector3.zero, pouch.position);
+            ends.xMotion = ends.yMotion = ends.zMotion = ConfigurableJointMotion.Limited;
+            ends.linearLimit = new SoftJointLimit { limit = SlingMost };
             Sound(pouch.gameObject, "Sling", 1, 3, 40, false, false);
 
             // The bands: two strands of rope twisted round each other, one metre of it, pulled as long as it takes.
@@ -338,7 +348,8 @@ namespace QuestWater.EditorTools
             kept.Set("turn", pouch.rotation);
             kept.Set("had", 0f);
             kept.Set("code", 0f);
-            foreach (string n in new[] { "pull x", "pull z", "pull" }) kept.Set(n, 0f);
+            foreach (string n in new[] { "pull x", "pull z", "pull", "flies", "flies at" }) kept.Set(n, 0f);
+            foreach (string n in new[] { "want", "flies from" }) kept.Set(n, Vector3.zero);
         }
 
         /// <summary>A band from its palm to the pouch, wherever that is.</summary>
@@ -360,13 +371,67 @@ namespace QuestWater.EditorTools
             return SaveGraph("Rubber band", g);
         }
 
-        static void Shove(FlowGraph g, Steps s, Action<InvokeMember> speeds)
+        static void Shove(FlowGraph g, Steps s, Action<InvokeMember> speeds, bool corrected = false)
         {
             var speed = Triple(g, s.x, 600);
             speeds(speed);
             s.Next(speed.enter, speed.exit);
             var push = Add(g, new AddPlayerForce(), s.x, 600);
             speed.result.ConnectToValid(push.force);
+            push.forceMode.SetDefaultValue(ForceMode.VelocityChange);
+            s.Next(push.inputTrigger, push.outputTrigger);
+            if (!corrected) return;
+            var want = Keep(g, "want", speed.result, s.x, 600);
+            s.Next(want.assign, want.assigned);
+            foreach (var (name, value) in new[] { ("flies", Plain(g, 1, s.x - 200, 900)), ("flies at", Of(g, typeof(Time), "time", s.x - 200, 1000)) })
+            {
+                var keep = Keep(g, name, value, s.x, 600);
+                s.Next(keep.assign, keep.assigned);
+            }
+        }
+
+        /// <summary>
+        /// Ground under the feet takes a part of the push, each time another one. So a moment later, in the air, the speed is measured on the way
+        /// made, and what lacks of the wanted one is added.
+        /// </summary>
+        static void Corrected(FlowGraph g, float x, float y)
+        {
+            const float after = 0.12f;
+            ValueOutput Now(float at, float by) => Of(g, typeof(Time), "time", at, by);
+            ValueOutput Me(float at, float by) => Add(g, new GetLocalUserState(), at, by).userPosition;
+            var flies = Ask(g, KeptAs(g, "flies", x, y + 200), true, 0.5f, x + 300, y);
+            Add(g, new Update(), x, y).trigger.ConnectToValid(flies.enter);
+            var due = Ask(g, Less(g, Now(x + 300, y + 400), KeptAs(g, "flies at", x + 300, y + 500), x + 450, y + 400), true, after, x + 700, y);
+            flies.ifTrue.ConnectToValid(due.enter);
+            var second = Ask(g, KeptAs(g, "flies", x + 800, y + 200), true, 1.5f, x + 1100, y);
+            due.ifTrue.ConnectToValid(second.enter);
+
+            var first = new Steps(g, second.ifFalse, x + 1400);
+            foreach (var (name, value) in new[] { ("flies", Plain(g, 2, x + 1300, y + 900)), ("flies from", Me(x + 1300, y + 1000)), ("flies at", Now(x + 1300, y + 1100)) })
+            {
+                var keep = Keep(g, name, value, first.x, y + 700);
+                first.Next(keep.assign, keep.assigned);
+            }
+
+            var s = new Steps(g, second.ifTrue, x + 1400);
+            var done = Keep(g, "flies", Plain(g, 0, s.x - 200, y - 300), s.x, y - 500);
+            s.Next(done.assign, done.assigned);
+            var lacks = Triple(g, s.x + 1400, y - 500);
+            for (int i = 0; i < 3; i++)
+            {
+                string axis = i == 0 ? "x" : i == 1 ? "y" : "z";
+                float at = y - 1000 - 500 * i;
+                var pace = Add(g, new ScalarDivide(), s.x + 800, at);
+                Less(g, Of(g, typeof(Vector3), axis, s.x + 300, at, Me(s.x, at)), Of(g, typeof(Vector3), axis, s.x + 300, at + 100, Kept(g, "flies from", s.x, at + 100)), s.x + 500, at).ConnectToValid(pace.dividend);
+                Less(g, Now(s.x + 300, at + 200), KeptAs(g, "flies at", s.x + 300, at + 300), s.x + 500, at + 200).ConnectToValid(pace.divisor);
+                var wish = Of(g, typeof(Vector3), axis, s.x + 600, at + 400, Kept(g, "want", s.x + 400, at + 400));
+                if (i == 1) wish = Sum(g, wish, 1, -9.81f * 1.5f * after, s.x + 800, at + 400); // it falls meanwhile
+                Less(g, wish, pace.quotient, s.x + 1100, at).ConnectToValid(lacks.inputParameters[i]);
+            }
+            s.x += 1400;
+            s.Next(lacks.enter, lacks.exit);
+            var push = Add(g, new AddPlayerForce(), s.x, y - 500);
+            lacks.result.ConnectToValid(push.force);
             push.forceMode.SetDefaultValue(ForceMode.VelocityChange);
             s.Next(push.inputTrigger, push.outputTrigger);
         }
@@ -426,9 +491,12 @@ namespace QuestWater.EditorTools
             var s = new Steps(g, had.ifTrue, 100);
             void Holds(string name, ValueOutput value) { var keep = Keep(g, name, value, s.x, 600); s.Next(keep.assign, keep.assigned); s.x += 400; }
             Holds("had", Plain(g, 0, s.x - 200, 800));
-            Holds("pull x", Gap("x", s.x - 100, 900));
-            Holds("pull z", Gap("z", s.x - 100, 900));
-            Holds("pull", Do(g, typeof(Vector3), "Distance", s.x - 100, 900, Kept(g, "home", s.x - 300, 900), At(s.x - 300, 1000)));
+            // No more than the bands give, even if a strong hand got it a little further.
+            ValueOutput Ended(float x, float y) => Do(g, typeof(Vector3), "MoveTowards", x, y, Kept(g, "home", x - 400, y), At(x - 400, y + 100), SlingMost);
+            ValueOutput Back(string axis, float x, float y) => Less(g, Of(g, typeof(Vector3), axis, x - 200, y, Kept(g, "home", x - 400, y)), Of(g, typeof(Vector3), axis, x - 200, y + 100, Ended(x - 400, y + 200)), x, y);
+            Holds("pull x", Back("x", s.x - 100, 900));
+            Holds("pull z", Back("z", s.x - 100, 900));
+            Holds("pull", Do(g, typeof(Vector3), "Distance", s.x - 100, 900, Kept(g, "home", s.x - 300, 900), Ended(s.x - 300, 1000)));
             var enough = Ask(g, KeptAs(g, "pull", s.x - 300, 900), true, 0.6f, s.x, 600);
             s.Next(enough.enter, enough.ifTrue);
             s.x += 400;
@@ -437,8 +505,13 @@ namespace QuestWater.EditorTools
                 Times(g, KeptAs(g, "pull x", s.x - 300, 900), null, slingOut, s.x - 150, 900).ConnectToValid(v.inputParameters[0]);
                 Times(g, KeptAs(g, "pull", s.x - 300, 1000), null, slingUp, s.x - 150, 1000).ConnectToValid(v.inputParameters[1]);
                 Times(g, KeptAs(g, "pull z", s.x - 300, 1100), null, slingOut, s.x - 150, 1100).ConnectToValid(v.inputParameters[2]);
-            });
+            }, true);
             s.x += 400;
+            // The time of one's own shot, for the question below: before the word, which may come back at once.
+            var when = SetGlobal(g, "SetGlobalFloat", typeof(float), s.x, 600);
+            Give(when, 0, "_QWSlung");
+            Of(g, typeof(Time), "time", s.x - 200, 800).ConnectToValid(when.inputParameters[1]);
+            s.Next(when.enter, when.exit);
             // For the others: how far it was pulled, in steps of 5 cm.
             ValueOutput Twentieths(string name, float y) => Do(g, typeof(Mathf), "Clamp", s.x - 150, y, Do(g, typeof(Mathf), "Round", s.x - 300, y, Sum(g, KeptAs(g, name, s.x - 700, y), 20, 500, s.x - 500, y)), 0f, 999f);
             SendCode(g, s, word, Plus(g, Times(g, Twentieths("pull x", 1300), null, 1000, s.x, 1300), Twentieths("pull z", 1600), s.x + 200, 1300));
@@ -467,12 +540,9 @@ namespace QuestWater.EditorTools
                 Times(g, PullX(2800), null, slingOut, h.x - 100, 2800).ConnectToValid(v.inputParameters[0]);
                 Times(g, Plus(g, Do(g, typeof(Mathf), "Abs", h.x - 250, 3100, PullX(3100)), Do(g, typeof(Mathf), "Abs", h.x - 250, 3300, PullZ(3300)), h.x - 200, 3100), null, 0.8f * slingUp, h.x - 100, 3100).ConnectToValid(v.inputParameters[1]);
                 Times(g, PullZ(3600), null, slingOut, h.x - 100, 3600).ConnectToValid(v.inputParameters[2]);
-            });
-            // The time of one's own shot, for the question above.
-            var when = SetGlobal(g, "SetGlobalFloat", typeof(float), s.x, 600);
-            Give(when, 0, "_QWSlung");
-            Of(g, typeof(Time), "time", s.x - 200, 800).ConnectToValid(when.inputParameters[1]);
-            s.Next(when.enter, when.exit);
+            }, true);
+
+            Corrected(g, -800, 6500);
 
             // Home again, like a spring.
             var theirs = AskWhether(g, Of(g, body, "isKinematic", -800, 4300), -600, 4100);

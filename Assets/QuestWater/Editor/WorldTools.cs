@@ -29,9 +29,16 @@ namespace QuestWater.EditorTools
             foreach (string old in AssetDatabase.FindAssets("Beach t:Mesh", new[] { Folder + "/Meshes" })) AssetDatabase.DeleteAsset(AssetDatabase.GUIDToAssetPath(old));
             var across = Blocks(DigCentre.x, 0.8f, 0.8f); // crests run along x, so it needs few points
             var along = Blocks(DigCentre.y, 0.4f, 0.8f); // the surf comes from -z
+            Transform Level(string name) { var o = new GameObject(name).transform; o.SetParent(root, false); return o; }
+            Transform fine = Level("Fine"), coarse = Level("Coarse");
+            float[] Half(float[] at) => at.Where((_, i) => i % 2 == 0 || i == at.Length - 1).ToArray();
             for (int j = 0; j < along.Count; j++)
                 for (int i = 0; i < across.Count; i++)
-                    Draw(root, $"Beach {i} {j}", Put(Grid2(across[i], along[j]), $"{Folder}/Meshes/Beach {i} {j}.asset"), material);
+                {
+                    Draw(fine, $"Beach {i} {j}", Put(Grid2(across[i], along[j]), $"{Folder}/Meshes/Beach {i} {j}.asset"), material);
+                    Draw(coarse, $"Beach coarse {i} {j}", Put(Grid2(Half(across[i]), Half(along[j])), $"{Folder}/Meshes/Beach coarse {i} {j}.asset"), material);
+                }
+            coarse.gameObject.SetActive(false); // Details() in WorldSea.cs changes them over
             // Its apron, see the vertex part of QuestBeach.hlsl: the same points as the rim, and a metre below them.
             var hangs = new List<Vector3>();
             var sides = new List<int>();
@@ -458,6 +465,26 @@ namespace QuestWater.EditorTools
             var handle = grip.AddComponent<BSGrabHandle>();
             Set(handle, "grabType", p => p.intValue = (int)how);
             Set(handle, "grabRadius", p => p.floatValue = how == BSGrabType.Point ? 0.01f : radius);
+        }
+
+        /// <summary>
+        /// All that is carried is held just where the hand touches it. Only the water guns still lie in the hand in one way: they have to point ahead.
+        /// </summary>
+        static void SoftGrips()
+        {
+            foreach (var body in UnityEngine.Object.FindObjectsByType<BSSyncedObject>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                bool gun = body.name.StartsWith("Pistol") || body.name.StartsWith("Soaker");
+                foreach (var part in body.GetComponentsInChildren<Collider>(true))
+                {
+                    if (part.gameObject.layer != 20 || part.isTrigger) continue;
+                    var handle = part.GetComponent<BSGrabHandle>();
+                    if (gun && (!handle || handle.GrabType == BSGrabType.Point)) continue;
+                    if (!handle) handle = part.gameObject.AddComponent<BSGrabHandle>();
+                    Set(handle, "grabType", p => p.intValue = (int)BSGrabType.Soft);
+                    Set(handle, "grabRadius", p => p.floatValue = 0.01f);
+                }
+            }
         }
 
         /// <summary>A body that is held at its handle wherever it is taken: the hand closes at "hand", its grip along Y, pointing along Z.</summary>

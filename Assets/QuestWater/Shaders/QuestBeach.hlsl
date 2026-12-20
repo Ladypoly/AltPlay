@@ -34,6 +34,7 @@ float3 LayOver(float2 xz, inout float height, inout float depth, float4 base)
 #endif
 
 #ifdef QW_WORLD
+    // Fast: plain water, no light on the floor. Normal: light and weed on the floor. Fine: light in the water itself, glitter, everything rounded.
     #define SMOOTH_EDGE (_QWSetQuality > -0.5)
     #define SMOOTH_ALL (_QWSetQuality > 0.5)
 #else
@@ -140,7 +141,9 @@ half4 Frag(Varyings i) : SV_Target
     float2 xz = i.ws.xz;
 
     half2 r1 = SAMPLE_TEXTURE2D(_DetailTex, sampler_DetailTex, xz * 0.31 + _QWTime * float2(76.0 / 3600.0, 122.0 / 3600.0)).xy * 2.0h - 1.0h;
-    half2 r2 = SAMPLE_TEXTURE2D(_DetailTex, sampler_DetailTex, xz.yx * 0.083 + _QWTime * float2(-40.0 / 3600.0, 58.0 / 3600.0)).xy * 2.0h - 1.0h;
+    half2 r2 = r1.yx * half2(-0.7h, 0.7h);
+    UNITY_BRANCH
+    if (SMOOTH_EDGE) r2 = SAMPLE_TEXTURE2D(_DetailTex, sampler_DetailTex, xz.yx * 0.083 + _QWTime * float2(-40.0 / 3600.0, 58.0 / 3600.0)).xy * 2.0h - 1.0h;
 
 #ifdef FAR_SEA
     half depth = 2.2h + half(SEA_LEVEL);
@@ -148,6 +151,7 @@ half4 Frag(Varyings i) : SV_Target
     half foam = 0.0h, wet = 1.0h, turbid = 0.0h;
     half2 sandSlope = 0.0h;
     half grain = 0.5h, contact = 0.0h, lit = 1.0h;
+    half drop = 1.0h;
 #else
     float2 uv = xz / _QWDomain + 0.5;
     float4 base = SAMPLE_TEXTURE2D(_QWSand, sampler_LinearClamp, uv);
@@ -180,13 +184,21 @@ half4 Frag(Varyings i) : SV_Target
     half depth = half(surf.y);
     half2 slope = half2(surf.zw);
 #endif
+#ifndef FAR_SEA
+    half drop = half(smoothstep(0.3, 0.88, -base.x)); // of the ground, not of the water: else the floor would heave with each wave
+#endif
     half deep = max(depth, 0.0h);
+    // The ground players walk on lies under a metre down. The floor one sees falls away further: 4 m off the beach, 8 m in the open sea.
+    // Each eye looks it up for itself, so in a headset it does lie that deep.
+    float sunk = deep + drop * (3.2 + 4.0 * smoothstep(17.0, 36.0, length(xz))) * smoothstep(0.0h, 0.3h, deep);
     // Thin water fades into the wet sand instead of ending in a line.
     // On a steep front that is less than a pixel: then over a pixel and a half.
     half cover = smoothstep(0.0h, 0.03h + min(1.5h * fwidth(depth), 0.12h), depth - 0.008h * grain);
 
     // Sand, looked up where the bent ray meets the bottom.
-    float2 bent = xz - (float2)V.xz * (0.55 * deep / (max(V.y, 0.0h) + 0.45));
+    float up = max(V.y, 0.0h);
+    float2 lean = (float2)V.xz * (0.75 / sqrt(0.4375 + 0.5625 * up * up)); // sideways for each metre down, as water bends it
+    float2 bent = xz - lean * sunk;
     half3 pattern = SAMPLE_TEXTURE2D(_PatternTex, sampler_PatternTex, bent * 0.47).xyz;
     half3 sand = half3(0.60, 0.47, 0.32) * (0.72h + 0.42h * pattern.y + 0.22h * (pattern.z - 0.5h));
     sand = lerp(sand, sand * (0.27h + 0.38h * sand), saturate(wet)); // wet: darker and richer
@@ -201,9 +213,25 @@ half4 Frag(Varyings i) : SV_Target
     // Textures first: they cannot be read inside a branch.
     half ripple = 0.16h * smoothstep(0.0h, 0.35h, deep) * half(SEA_WIND);
     half2 s = slope + (r1 * 0.6h + r2) * ripple;
-    half caustic = 0.3h;
+    half caustic = 0.3h, weed = 0.0h, shafts = 0.0h, glitter = 0.0h;
     UNITY_BRANCH
-    if (SMOOTH_EDGE) caustic = SAMPLE_TEXTURE2D(_DetailTex, sampler_DetailTex, bent * 0.22 + s * 0.2 + _QWTime * (47.0 / 3600.0)).z;
+    if (SMOOTH_EDGE)
+    {
+        caustic = SAMPLE_TEXTURE2D(_DetailTex, sampler_DetailTex, bent * 0.22 + s * 0.2 + _QWTime * (47.0 / 3600.0)).z;
+        // Dark beds of weed and stone: something down there for the eyes to hold on to.
+        half2 beds = SAMPLE_TEXTURE2D(_PatternTex, sampler_PatternTex, bent * 0.043 + s * 0.02).xy;
+        weed = smoothstep(0.5h, 0.72h, beds.x * 0.6h + beds.y * 0.4h + 0.12h * (pattern.x - 0.5h)) * drop;
+    }
+    UNITY_BRANCH
+    if (SMOOTH_ALL)
+    {
+        // The same light again at two heights on its way down, so the water between has a body.
+        shafts = SAMPLE_TEXTURE2D(_DetailTex, sampler_DetailTex, (xz - lean * (sunk * 0.3)) * 0.13 + s * 0.1 - _QWTime * (21.0 / 3600.0)).z;
+        shafts += SAMPLE_TEXTURE2D(_DetailTex, sampler_DetailTex, (xz - lean * (sunk * 0.6)).yx * 0.17 + s * 0.1 + _QWTime * (33.0 / 3600.0)).z;
+        half2 r3 = SAMPLE_TEXTURE2D(_DetailTex, sampler_DetailTex, xz * 1.3 - _QWTime * float2(190.0 / 3600.0, 110.0 / 3600.0)).xy * 2.0h - 1.0h;
+        glitter = saturate(1.0h - half(dist) * 0.03h);
+        s += r3 * ripple * 0.45h * glitter;
+    }
     half lace = SAMPLE_TEXTURE2D(_PatternTex, sampler_PatternTex, xz * 0.62 + s * 0.15 + (r1 + r2) * 0.07).x;
     half blur = min(0.7h * fwidth(lace), 0.3h);
     half3 water = 0.0h, foamLit = 0.0h, ground = 0.0h;
@@ -222,9 +250,13 @@ half4 Frag(Varyings i) : SV_Target
         R.y = abs(R.y);
 
         half3 floorLit = sandLit * (0.75h + 1.1h * caustic * smoothstep(0.03h, 0.3h, deep) * exp(-0.6h * deep));
-        half path = deep * (1.0h + 1.0h / (max(V.y, 0.0h) + 0.35h));
+        floorLit *= 1.0h - half3(0.82, 0.66, 0.74) * weed;
+        half path = half(sunk) * (1.0h + 1.0h / (half(up) + 0.35h));
         half3 through = exp(-path * half(SEA_MURK) * half3(0.62, 0.135, 0.10));
-        half3 body = lerp(half3(0.015, 0.20, 0.235), half3(0.33, 0.29, 0.20), 0.6h * turbid) * WEATHER_TINT;
+        // Turquoise where it is shallow, dark blue over the deep.
+        half gone = 1.0h - exp(-0.3h * half(sunk));
+        half3 body = lerp(lerp(half3(0.02, 0.23, 0.25), half3(0.004, 0.066, 0.145), gone), half3(0.33, 0.29, 0.20), 0.6h * turbid) * WEATHER_TINT;
+        body *= 1.0h + 0.55h * (shafts * 0.8h - 0.4h) * smoothstep(0.3h, 1.5h, half(sunk)) * glitter;
         water = lerp(body, floorLit, through);
         // Full precision: so narrow a lobe shows steps in 16 bits.
         float lobe = saturate(dot(normalize(float3(R)), normalize(float3(SUN_DIR))));
