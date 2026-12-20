@@ -5,6 +5,7 @@ Shader "QuestWater/World/Beach"
     Properties
     {
         [NoScaleOffset] _QWSurf("Surface", 2D) = "black" {}
+        [NoScaleOffset] _QWFar("Far sea", 2D) = "black" {}
         [NoScaleOffset] _QWFoam("Foam", 2D) = "black" {}
         [NoScaleOffset] _QWSand("Sand", 2D) = "black" {}
         [NoScaleOffset] _QWDig("Sand added or taken", 2D) = "black" {}

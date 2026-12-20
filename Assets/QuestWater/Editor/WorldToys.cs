@@ -21,35 +21,134 @@ namespace QuestWater.EditorTools
 
         // ---------------------------------------------------------------- tools
 
+        // What holds the rake, on the left post of the tool board: a small plank, two pegs out of it and an end on each, so that it hangs by its head.
+        static readonly Vector3 RakeHangs = new(-1.31f, 1.47f, 0);
+        static readonly (Vector3 at, Vector3 size)[] Hook =
+        {
+            (new(0, -0.02f, -0.053f), new(0.17f, 0.085f, 0.026f)),
+            (new(-0.05f, -0.012f, -0.115f), new(0.024f, 0.024f, 0.11f)), (new(0.05f, -0.012f, -0.115f), new(0.024f, 0.024f, 0.11f)),
+            (new(-0.05f, 0.012f, -0.176f), new(0.024f, 0.072f, 0.018f)), (new(0.05f, 0.012f, -0.176f), new(0.024f, 0.072f, 0.018f)),
+        };
+
+        static Mesh HookMesh()
+        {
+            var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            var shape = cube.GetComponent<MeshFilter>().sharedMesh;
+            UnityEngine.Object.DestroyImmediate(cube);
+            var m = new Mesh();
+            m.CombineMeshes(Hook.Select(b => new CombineInstance { mesh = shape, transform = Matrix4x4.TRS(b.at, Quaternion.identity, b.size) }).ToArray());
+            m.uv = m.uv.Select(p => new Vector2(0.06f + 0.05f * p.x, 0.1f + 0.05f * p.y)).ToArray(); // a bit of the wood
+            m.colors = Enumerable.Repeat(new Color(0.82f, 0.76f, 0.7f, 0), m.vertexCount).ToArray();
+            return m;
+        }
+
         static void MoreTools(Transform rack, Action<Transform, string> look)
         {
             var sand = ColliderBake.ReadSand();
-            Vector3 Beside(float x, float z) { var p = rack.TransformPoint(new Vector3(x, 0, z)); return rack.InverseTransformPoint(OnSand(sand, p.x, p.z)); }
+            var sea = GameObject.Find("Sea board").transform;
+            Vector3 Beside(float x, float z) { var p = sea.TransformPoint(new Vector3(x, 0, z)); return sea.InverseTransformPoint(OnSand(sand, p.x, p.z)); }
 
-            // Both lie on the sand in front of the board: too large for it.
-            var rake = Tool(rack, "Rake", Beside(1.75f, -0.75f) + Vector3.up * 0.05f, Quaternion.Euler(0, 20, 90), 0.8f);
+            Draw(rack, "Hook of the rake", Put(HookMesh(), $"{Folder}/Meshes/Hook.asset"), Prop("Hut wood", "Hut.png", new Color(0.74f, 0.69f, 0.66f), false, 2048)).localPosition = RakeHangs;
+            foreach (var (at, size) in Hook) Block(rack, "Hook", RakeHangs + at, size);
+            var rake = Tool(rack, "Rake", RakeHangs + new Vector3(0, -0.483f, -0.105f), Quaternion.Euler(0, 0, 180), 0.8f);
             look(rake, "Rake");
             Grip(rake, new Vector3(0, 0.06f, 0), Quaternion.identity, 0.84f, 0.0165f);
             Box(rake, new Vector3(0, -0.54f, -0.015f), new Vector3(0.46f, 0.11f, 0.05f));
             Pointer(rake, new Vector3(0, -0.6f, -0.035f), PointGraph("Rake", "_QWRake", "right", "up", false));
 
-            // The castle kit: turned over and pressed on the sand, each leaves its piece. Handles at both ends. The number is the one in Moulded()
+            // The castle kit, side by side to the right of the sea board: turned over and pressed on the sand, each leaves its piece. Handles at both ends. The number is the one in Moulded()
             // of TouchWorld.shader. None may lie with its opening down, or it would make its piece right there; the round one lies on its side.
             foreach (var (name, number, x, z, deep, size, middle, end, hold) in new[]
             {
-                ("Castle mould", 0, -0.7f, -1.9f, 0.3f, new Vector3(0.5f, 0.386f, 0.5f), 0.107f, 0.325f, 0.19f),
-                ("Round mould", 1, -0.1f, -2.55f, 0.4f, new Vector3(0.5f, 0.6f, 0.5f), 0.1f, 0.34f, 0.22f),
-                ("Wall mould", 2, 0.45f, -1.9f, 0.28f, new Vector3(0.94f, 0.366f, 0.34f), 0.097f, 0.55f, 0.17f),
-                ("Gate mould", 3, 1.15f, -2.6f, 0.42f, new Vector3(0.94f, 0.506f, 0.34f), 0.167f, 0.55f, 0.25f),
+                ("Castle mould", 0, 2.7f, -0.6f, 0.3f, new Vector3(0.5f, 0.386f, 0.5f), 0.107f, 0.325f, 0.19f),
+                ("Round mould", 1, 2.7f, 0.2f, 0.4f, new Vector3(0.5f, 0.6f, 0.5f), 0.1f, 0.34f, 0.22f),
+                ("Wall mould", 2, 1.65f, -0.6f, 0.28f, new Vector3(0.94f, 0.366f, 0.34f), 0.097f, 0.55f, 0.17f),
+                ("Gate mould", 3, 1.65f, 0.15f, 0.42f, new Vector3(0.94f, 0.506f, 0.34f), 0.167f, 0.55f, 0.25f),
             })
             {
                 bool round = number == 1;
-                var mould = Tool(rack, name, Beside(x, z) + Vector3.up * (round ? 0.28f : 0.1f), round ? Quaternion.Euler(90, 35, 0) : Quaternion.Euler(0, 12 - 25 * number, 0), 0.8f);
+                var mould = Tool(sea, name, Beside(x, z) + Vector3.up * (round ? 0.28f : 0.1f), round ? Quaternion.Euler(90, 0, 0) : Quaternion.identity, 0.8f);
                 look(mould, name.Replace(" ", ""));
                 Box(mould, new Vector3(0, middle, 0), size);
                 foreach (float side in new[] { -1f, 1f }) Grip(mould, new Vector3(end * side, hold, 0), Quaternion.Euler(90, 0, 0), 0.15f, 0.016f);
-                Pointer(mould, new Vector3(0, deep, 0), PointGraph(name, "_QWMould" + number, "right", "up", false));
+                var tip = Pointer(mould, new Vector3(0, deep, 0), PointGraph(name, "_QWMould" + number, "right", "up", false));
+                // It works empty as well, but bucket and shovel fill it for all to see.
+                var parts = number == 2 ? new[] { new Rect(-0.43f, -0.13f, 0.86f, 0.26f) } : number == 3 ? new[] { new Rect(-0.43f, -0.13f, 0.23f, 0.26f), new Rect(0.2f, -0.13f, 0.23f, 0.26f) } : new[] { new Rect(-0.215f, -0.215f, 0.43f, 0.43f) };
+                var heap = Draw(mould, "Sand in it", Put(Heap(parts, round), $"{Folder}/Meshes/Sand in {name}.asset"), Prop("Sand in a mould", null, new Color(0.74f, 0.58f, 0.40f)));
+                heap.localScale = Vector3.zero;
+                Run(tip, FillGraph());
+                var kept = Vars(tip);
+                kept.Set("full", 0f);
+                kept.Set("next fill", 0f);
+                kept.Set("deep", deep);
+                kept.Set("sand", heap);
             }
+        }
+
+        /// <summary>The top of the sand in a mould: a low heap for each of its openings.</summary>
+        static Mesh Heap(Rect[] parts, bool round)
+        {
+            const int n = 8;
+            var points = new List<Vector3>();
+            var faces = new List<int>();
+            foreach (var part in parts)
+            {
+                int first = points.Count;
+                for (int j = 0; j <= n; j++)
+                    for (int i = 0; i <= n; i++)
+                    {
+                        float u = 2f * i / n - 1, v = 2f * j / n - 1;
+                        var at = round ? new Vector2(u * Mathf.Sqrt(1 - v * v / 2), v * Mathf.Sqrt(1 - u * u / 2)) : new Vector2(u, v);
+                        points.Add(new Vector3(part.center.x + at.x * part.width / 2, 0.035f * (1 - u * u) * (1 - v * v) + 0.006f * Mathf.PerlinNoise(9 * u + 20, 9 * v + 20), part.center.y + at.y * part.height / 2));
+                        if (i < n && j < n) { int a = first + j * (n + 1) + i; faces.AddRange(new[] { a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2 }); }
+                    }
+            }
+            var m = new Mesh { vertices = points.ToArray(), triangles = faces.ToArray(), uv = points.Select(_ => Vector2.zero).ToArray(), colors = points.Select(p => Color.Lerp(Color.white * 0.82f, Color.white, Mathf.PerlinNoise(31 * p.x + 50, 31 * p.z + 50)) * new Color(1, 1, 1, 0)).ToArray() };
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
+        /// <summary>On a mould's opening: sand from the pail or the shovel above it stays in it, until it is turned over. Everyone works it out alike.</summary>
+        static ScriptGraphAsset FillGraph()
+        {
+            const float tick = 0.1f;
+            var g = new FlowGraph { title = "Fills with sand", summary = "A mould that stands with its opening up is filled by the pail and the shovel." };
+            ValueOutput Here(string axis, float x, float y) => Of(g, typeof(Vector3), axis, x + 150, y, Of(g, typeof(Transform), "position", x, y));
+            // 1 when a is above than, else 0.
+            ValueOutput Over(ValueOutput a, float than, float x, float y) => Do(g, typeof(Mathf), "Clamp01", x + 150, y, Sum(g, a, 1000, -1000 * than, x, y));
+            ValueOutput Above(string tool, float y)
+            {
+                ValueOutput Off(string axis, float h) => Less(g, Global(g, tool + axis.ToUpper(), -1200, h), Here(axis, -1300, h + 100), -1000, h);
+                ValueOutput dx = Off("x", y), dz = Off("z", y + 300);
+                var near = Over(Plus(g, Times(g, dx, dx, 1, -850, y), Times(g, dz, dz, 1, -850, y + 300), -700, y), 0.25f, -550, y); // half a metre, the same as Open() in TouchWorld.shader
+                return Times(g, Sum(g, near, -1, 1, -300, y), Over(Off("y", y + 600), -0.05f, -550, y + 600), 1, -100, y);
+            }
+            var s = new Steps(g, Often(g, "next fill", tick, -1500, -600), 300);
+            var up = Over(Of(g, typeof(Vector3), "y", -700, -200, Of(g, typeof(Transform), "up", -900, -200)), 0.7f, -500, -200);
+            var pail = Times(g, Above("_QWTool2", 400), Sum(g, Over(Global(g, "_QWTool2U", -400, 1300), 0.2f, -250, 1300), -1, 1, 0, 1300), tick / 1.5f, 150, 400);
+            var slid = Over(Do(g, typeof(Mathf), "Abs", -300, 2600, Less(g, Of(g, typeof(Time), "time", -700, 2600), Global(g, "_QWShovelSlid", -700, 2700), -500, 2600)), 0.25f, -150, 2600);
+            var blade = Times(g, Above("_QWTool0", 1600), Sum(g, slid, -1, 1, 0, 2600), tick / 2, 150, 1600);
+            // Upright it only gains, else it runs empty in half a second.
+            var more = Plus(g, Times(g, Plus(g, pail, blade, 300, 900), up, 1, 450, 900), Sum(g, up, 0.2f, -0.2f, 450, 1100), 600, 900);
+            var full = Keep(g, "full", Do(g, typeof(Mathf), "Clamp01", 900, 900, Plus(g, KeptAs(g, "full", 600, 1300), more, 750, 900)), 1000, -600);
+            s.Next(full.assign, full.assigned);
+            s.x = 1400;
+            void Put3(string what, ValueOutput x, ValueOutput y, ValueOutput z)
+            {
+                var all = Triple(g, s.x, -600);
+                int i = 0;
+                foreach (var part in new[] { x, y, z }) { if (part != null) part.ConnectToValid(all.inputParameters[i]); else Give(all, i, 0f); i++; }
+                s.Next(all.enter, all.exit);
+                var set = Add(g, new SetMember(new Member(typeof(Transform), what)), s.x, -600);
+                Kept(g, "sand", s.x - 200, -400).ConnectToValid(set.target);
+                all.result.ConnectToValid(set.input);
+                s.Next(set.assign, set.assigned);
+            }
+            var size = Times(g, Over(KeptAs(g, "full", 1200, 200), 0.03f, 1400, 200), Sum(g, KeptAs(g, "full", 1200, 400), 0.1f, 0.9f, 1400, 400), 1, 1600, 200);
+            Put3("localScale", size, size, size);
+            Put3("localPosition", null, Do(g, typeof(Mathf), "Lerp", 2000, 400, 0.04f, Sum(g, KeptAs(g, "deep", 1700, 600), 1, -0.035f, 1850, 600), KeptAs(g, "full", 1700, 800)), null);
+            return SaveGraph("Fills with sand", g);
         }
 
         // ---------------------------------------------------------------- water guns

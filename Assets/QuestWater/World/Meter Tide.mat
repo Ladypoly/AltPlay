@@ -25,6 +25,7 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
+    - _Only: 0
     - _Row: 2
     - _Start: 5
     - _Steps: 10

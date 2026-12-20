@@ -29,12 +29,9 @@ Shader "QuestWater/World/Shore"
                 o.ws = TransformObjectToWorld(v.pos);
                 half3 N = half3(TransformObjectToWorldNormal(v.n));
                 o.light = SUN_COLOR * saturate(dot(N, SUN_DIR)) + SKY_AMBIENT * (0.7h + 0.3h * N.y);
-                float away = max(max(abs(o.ws.x), abs(o.ws.z)) - 36.0, 0.0);
-                o.sea = float2(SEA_LEVEL + SeaAt(o.ws.xz).height * exp(-away / 220.0), N.y);
+                o.sea = float2(SEA_LEVEL + SeaAt(o.ws.xz).height * FarKeep(o.ws.xz), N.y);
                 float3 fromEye = o.ws - GetCameraPositionWS();
-                half amount = half(1.0 - exp(-length(fromEye) * 0.0016));
-                half3 d = half3(normalize(fromEye));
-                o.haze = half4(SkyColor(half3(d.x, 0.02h, d.z)) * amount, 1.0h - amount);
+                o.haze = HazeOver(fromEye);
                 o.cs = TransformWorldToHClip(o.ws);
                 return o;
             }

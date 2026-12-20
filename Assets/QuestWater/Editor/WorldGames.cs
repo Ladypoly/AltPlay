@@ -14,7 +14,7 @@ namespace QuestWater.EditorTools
     public static partial class WorldSetup
     {
         /// <summary>How far a thing's origin swims above the water, in metres; for all others 0.</summary>
-        static readonly Dictionary<string, float> Lift = new() { ["Beach ball"] = 0.12f, ["Red swim ring"] = 0.08f, ["Teal swim ring"] = 0.08f, ["Surfboard"] = 0.08f };
+        static readonly Dictionary<string, float> Lift = new() { ["Beach ball"] = 0.12f, ["Red swim ring"] = 0.15f, ["Teal swim ring"] = 0.15f, ["Surfboard"] = 0.08f };
 
         static Transform[] Games(Color[] sand)
         {
@@ -91,6 +91,8 @@ namespace QuestWater.EditorTools
                 kept.Set("seat", seat);
                 kept.Set("speed", speed);
                 kept.Set("next ride", 0f);
+                kept.Set("ridden", 0f);
+                kept.Set("glides", 1f);
             }
             var inRing = new SeatPose
             {
@@ -104,7 +106,7 @@ namespace QuestWater.EditorTools
                 var ring = Thing(world, name, file, OnSand(sand, x, z) + Vector3.up * 0.13f, Quaternion.Euler(0, yaw, 0), 3, 120, null);
                 Hoop(ring, 0.37f, 0.125f, 8, false, slippery);
                 foreach (float side in new[] { -1f, 1f }) Grip(ring, new Vector3(0.5f * side, 0, 0), Quaternion.Euler(90, 0, 0), 0.3f, 0.03f);
-                Ridden(ring, inRing, new Vector3(0, 0.02f, 0), new Vector3(0.9f, 0.5f, 0.9f), 1.6f);
+                Ridden(ring, inRing, new Vector3(0, 0.02f, 0), new Vector3(0.9f, 0.5f, 0.9f), 4f);
             }
             var astride = new SeatPose
             {
@@ -118,7 +120,7 @@ namespace QuestWater.EditorTools
                 var flat = Shape<BoxCollider>(board, "Body", new Vector3(0, 0, -0.05f), Quaternion.identity, slippery);
                 flat.size = new Vector3(0.46f, 0.08f, 1.8f);
                 foreach (float side in new[] { -1f, 1f }) Grip(board, new Vector3(0.265f * side, 0, 0.05f), Quaternion.Euler(90, 0, 0), 0.5f, 0.03f);
-                Ridden(board, astride, new Vector3(0, 0.045f, 0.45f), new Vector3(0.5f, 0.2f, 0.6f), 3f); // in front: alone, or as the surfer's guest
+                Ridden(board, astride, new Vector3(0, 0.045f, 0.45f), new Vector3(0.5f, 0.2f, 0.6f), 4.5f); // in front: alone, or as the surfer's guest
                 Surfed(board);
             }
 
@@ -331,37 +333,59 @@ namespace QuestWater.EditorTools
                 return set;
             }
             SetMember ridden = Heavy(1500, -200), empty = Heavy(3, 600);
-            sits.ifTrue.ConnectToValid(ridden.assign);
-            var alone = Ask(g, KeptAs(g, "loose", -500, 700), true, 0.5f, -300, 600);
-            sits.ifFalse.ConnectToValid(alone.enter);
-            alone.ifTrue.ConnectToValid(empty.assign);
+            // 1 while this player sits on it: then what drives it here stands in for the drift in DriftGraph.
+            SetVariable Holds(string name, float value, float x, float y) => Keep(g, name, Plain(g, value, x - 200, y + 200), x, y);
+            SetVariable mine = Holds("ridden", 1, -700, -200), held = Holds("loose", 0, -450, -200);
+            sits.ifTrue.ConnectToValid(mine.assign);
+            mine.assigned.ConnectToValid(held.assign);
+            held.assigned.ConnectToValid(ridden.assign);
+            var left = Ask(g, KeptAs(g, "ridden", -900, 700), true, 0.5f, -700, 600);
+            sits.ifFalse.ConnectToValid(left.enter);
+            SetVariable off = Holds("ridden", 0, -450, 500), free = Holds("loose", 1, -300, 500);
+            left.ifTrue.ConnectToValid(off.assign);
+            off.assigned.ConnectToValid(free.assign);
+            free.assigned.ConnectToValid(empty.assign);
             // Says so, that the waves do not push the rider as well.
             var says = SetGlobal(g, "SetGlobalFloat", typeof(float), -100, -350);
             Give(says, 0, "_QWRides");
             Of(g, typeof(Time), "time", -300, -350).ConnectToValid(says.inputParameters[1]);
             ridden.assigned.ConnectToValid(says.enter);
-            says.exit.ConnectToValid(theirs.enter);
+            var sailing = SaysAfloat(g, 400, -1000);
+            says.exit.ConnectToValid(sailing.enter);
+            sailing.exit.ConnectToValid(theirs.enter);
             theirs.ifFalse.ConnectToValid(dry.enter);
-            var s = new Steps(g, dry.ifFalse, 300);
+            // On the sand it can be shoved along as well, slowly, down to the water.
+            SetVariable land = Holds("glides", 0.4f, 250, -200), water = Holds("glides", 1, 250, 100);
+            dry.ifTrue.ConnectToValid(land.assign);
+            dry.ifFalse.ConnectToValid(water.assign);
+            var join = Add(g, new Sequence { outputCount = 1 }, 450, 0);
+            land.assigned.ConnectToValid(join.enter);
+            water.assigned.ConnectToValid(join.enter);
+            var s = new Steps(g, join.multiOutputs[0], 600);
             s.x += 300;
             var turn = Triple(g, s.x, 0);
             Upright(g, "x", s.x - 200, 900).ConnectToValid(turn.inputParameters[0]);
-            Times(g, Steered(g, "X", s.x - 300, 300), null, 1.1f, s.x - 100, 300).ConnectToValid(turn.inputParameters[1]);
+            Times(g, Steered(g, "X", s.x - 300, 300), null, 1.6f, s.x - 100, 300).ConnectToValid(turn.inputParameters[1]);
             Upright(g, "z", s.x - 200, 1200).ConnectToValid(turn.inputParameters[2]);
             s.Next(turn.enter, turn.exit);
             var spin = Add(g, new SetMember(new Member(body, "angularVelocity")), s.x, 0);
             turn.result.ConnectToValid(spin.input);
             s.Next(spin.assign, spin.assigned);
-            // Not out to where the tentacle waits, but always back from there.
-            var inward = Times(g, Of(g, typeof(Vector3), "z", s.x - 500, 500, Of(g, typeof(Transform), "forward", s.x - 700, 500)), Steered(g, "Y", s.x - 500, 650), 100, s.x - 300, 500);
-            var near = Ask(g, Plus(g, Of(g, typeof(Vector3), "z", s.x - 200, 300, Of(g, body, "position", s.x - 400, 300)), Do(g, typeof(Mathf), "Max", s.x - 150, 500, inward, 0f), s.x - 50, 300), true, -18.5f, s.x, 0);
-            s.Next(near.enter, near.ifTrue);
-            s.x += 400;
+            // It goes the way it looks, backwards half as fast. The waves carry it along where they break; on the open sea nothing does.
+            s.x += 3500;
+            ValueOutput Place(string axis, float x, float y) => Of(g, typeof(Vector3), axis, x + 150, y, Of(g, typeof(Transform), "position", x, y));
+            var rush = Times(g, Rush(g, Wave(g, Place("z", s.x - 3600, 1800), s.x - 3300, 1800), Place("z", s.x - 2000, 2300), s.x - 1800, 1800), Times(g, InSurf(g, Place("x", s.x - 2600, 2800), Place("z", s.x - 2600, 3100), 0, s.x - 2300, 2800), Do(g, typeof(Mathf), "InverseLerp", s.x - 900, 3000, 0.5f, 1f, KeptAs(g, "glides", s.x - 1100, 3000)), 1, s.x - 800, 2800), 1, s.x - 700, 1800);
+            var pace = Times(g, Do(g, typeof(Mathf), "Max", s.x - 900, 700, Steered(g, "Y", s.x - 1200, 700), -0.5f), Times(g, KeptAs(g, "speed", s.x - 1100, 900), KeptAs(g, "glides", s.x - 1100, 1000), 1, s.x - 900, 900), 1, s.x - 700, 700);
+            ValueOutput Gains(string axis, float y)
+            {
+                var wish = Times(g, Of(g, typeof(Vector3), axis, s.x - 600, y, Of(g, typeof(Transform), "forward", s.x - 800, y)), pace, 1, s.x - 450, y);
+                if (axis == "z") wish = Plus(g, wish, rush, s.x - 350, y);
+                return Times(g, Less(g, wish, Of(g, typeof(Vector3), axis, s.x - 600, y + 150, Of(g, body, "linearVelocity", s.x - 800, y + 150)), s.x - 250, y), null, 0.14f, s.x - 100, y);
+            }
             var push = Triple(g, s.x, 0);
-            ValueOutput Ahead(string axis, float y) => Times(g, Of(g, typeof(Vector3), axis, s.x - 400, y, Of(g, typeof(Transform), "forward", s.x - 600, y)), Times(g, KeptAs(g, "speed", s.x - 500, y + 120), Steered(g, "Y", s.x - 500, y + 200), 0.3f, s.x - 300, y + 120), 1, s.x - 150, y);
-            Ahead("x", 300).ConnectToValid(push.inputParameters[0]);
+            Gains("x", 300).ConnectToValid(push.inputParameters[0]);
             Give(push, 1, 0f);
-            Ahead("z", 600).ConnectToValid(push.inputParameters[2]);
+            Gains("z", 600).ConnectToValid(push.inputParameters[2]);
             s.Next(push.enter, push.exit);
             var go = Call(g, body, "AddForce", s.x, 0, null, push.result, ForceMode.VelocityChange);
             s.Next(go.enter, go.exit);

@@ -353,7 +353,11 @@ namespace QuestWater.EditorTools
             var less = Keep(g, "load", Do(g, typeof(Mathf), "MoveTowards", 1200, 300, Number(g, "load", 1000, 300), 0f, Tick), 1400, 0);
             over.ifTrue.ConnectToValid(less.assign);
             down.ifTrue.ConnectToValid(less.assign);
-            less.assigned.ConnectToValid(Glide(g, 0.6f, 5, 2300, 0).assign);
+            var says = SetGlobal(g, "SetGlobalFloat", typeof(float), 1800, 0); // a mould below it fills
+            Give(says, 0, "_QWShovelSlid");
+            Of(g, typeof(Time), "time", 1600, 200).ConnectToValid(says.inputParameters[1]);
+            less.assigned.ConnectToValid(says.enter);
+            says.exit.ConnectToValid(Glide(g, 0.6f, 5, 2300, 0).assign);
             return SaveGraph("Sound shovel", g);
         }
 

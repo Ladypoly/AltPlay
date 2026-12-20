@@ -55,8 +55,7 @@ namespace QuestWater.EditorTools
             return fire;
         }
 
-        static ValueOutput NightNow(FlowGraph g, float x, float y) => Do(g, typeof(Mathf), "Max", x + 500, y, Global(g, "_QWNight", x, y),
-            Do(g, typeof(Mathf), "Clamp01", x + 350, y + 150, Sum(g, Global(g, Forecast, x, y + 150), 1, -3, x + 200, y + 150)));
+        static ValueOutput NightNow(FlowGraph g, float x, float y) => Do(g, typeof(Mathf), "Max", x + 500, y, Global(g, "_QWNight", x, y), Global(g, "_QWDark", x, y + 150));
 
         /// <summary>What burns, shines and crackles.</summary>
         static void FireBurns()

@@ -1,6 +1,7 @@
 Shader "QuestWater/Sky"
 {
-    Properties { [NoScaleOffset] _Clouds("Clouds (r), light on them (g), stars (b)", 2D) = "black" {} }
+    Properties { [NoScaleOffset] _Clouds("Clouds (r), light on them (g), stars (b)", 2D) = "black" {}
+        [NoScaleOffset] _DetailTex("Ripples (xy), caustics (z)", 2D) = "gray" {} }
     SubShader
     {
         Tags { "RenderPipeline" = "UniversalPipeline" "Queue" = "Background" "RenderType" = "Background" "PreviewType" = "Skybox" }
@@ -14,20 +15,44 @@ Shader "QuestWater/Sky"
             #pragma multi_compile_fragment _ _FOVEATED_RENDERING_NON_UNIFORM_RASTER
             #include "QuestLook.hlsl"
             TEXTURE2D(_Clouds); SAMPLER(sampler_Clouds);
+            TEXTURE2D(_DetailTex); SAMPLER(sampler_DetailTex);
+            float _QWMeX, _QWMeZ; // this player's head
             struct Attributes { float3 pos : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct Varyings { float4 cs : SV_POSITION; float3 dir : TEXCOORD0; UNITY_VERTEX_OUTPUT_STEREO };
+            struct Varyings { float4 cs : SV_POSITION; float3 dir : TEXCOORD0; float under : TEXCOORD1; UNITY_VERTEX_OUTPUT_STEREO };
             Varyings Vert(Attributes v)
             {
                 Varyings o = (Varyings)0;
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 o.dir = v.pos;
+                o.under = UnderWater();
                 o.cs = TransformObjectToHClip(v.pos);
                 return o;
+            }
+            // From under water: the whole sky in a round window overhead, beyond it the surface mirrors the deep.
+            half3 Ceiling(float3 d, float deep)
+            {
+                if (d.y < 0.02) return UnderBody(half(d.y));
+                float far = max(deep, 0.2) / d.y, t = fmod(_Time.y, 3600.0);
+                float2 p = float2(_QWMeX, _QWMeZ) + d.xz * far;
+                float lod = max(log2(0.2 * far / d.y), 0.0);
+                half3 a = SAMPLE_TEXTURE2D_LOD(_DetailTex, sampler_DetailTex, p * 0.31 + t * float2(76.0, 122.0) / 3600.0, lod).xyz;
+                half3 b = SAMPLE_TEXTURE2D_LOD(_DetailTex, sampler_DetailTex, p.yx * 0.11 + t * float2(-40.0, 58.0) / 3600.0, max(lod - 1.5, 0.0)).xyz;
+                half2 s = (a.xy + b.xy - 1.0h) * 0.5h;
+                float c = saturate(d.y + dot(float2(s), d.xz) + 0.12 * (a.x + b.y - 1.0));
+                float3 out_ = float3(d.xz * 1.33 + s * 0.5, 0).xzy;
+                out_.y = sqrt(max(1.0 - 1.77 * (1.0 - c * c), 0.0)) + 0.02;
+                out_ = normalize(out_);
+                half3 sky = SkyColor(half3(out_)) + SUN_COLOR * 5.0h * half(pow(saturate(dot(out_, float3(SUN_DIR))), 120.0));
+                half3 mirror = UnderBody(half(-0.4 * d.y)) * 1.25h + SUN_COLOR * half3(0.02, 0.09, 0.09) * b.z;
+                half3 colour = lerp(mirror, sky * half3(0.75, 0.95, 0.95), smoothstep(0.62h, 0.72h, half(c)));
+                return UnderFog(colour, d * far);
             }
             half4 Frag(Varyings i) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+                UNITY_BRANCH
+                if (i.under > 0.0) return half4(Tone(Ceiling(normalize(i.dir), i.under)), 1.0h);
                 half3 d = half3(normalize(i.dir));
                 half3 c = SkyColor(d) + SUN_COLOR * 12.0h * half(smoothstep(0.0173, 0.0145, length(normalize(float3(i.dir)) - float3(SUN_DIR))) * (1.0 - WeatherNear(3.0)) * (1.0 - WeatherNear(2.0)));
                 // Clouds on a flat ceiling, so they come together at the horizon. Two reads, drifting apart slowly.

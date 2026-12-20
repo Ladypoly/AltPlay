@@ -899,7 +899,7 @@ def build_fire():
         a = math.radians((k - 1) * 78)
         x, y = math.sin(a), math.cos(a)
         ends = [(far * x + y * 0.68 * s, far * y - x * 0.68 * s, r - 0.01) for s in (-1, 1)]
-        solid += log(ends[0], ends[1], r, (0.78, 0.68, 0.58), 12, lambda i, j: WOOD(i / 12 * 0.7, j * 1.1), (0.11 * k, 0.21 * k, 0), (1.15, 1.02, 0.86))
+        solid += log(ends[0], ends[1], r, (0.78, 0.68, 0.58), 12, lambda i, j: WOOD(i / 12 * 0.7, j * 1.1), (0.1 * k, 0.21 * k, 0), (1.15, 1.02, 0.86))
     return finish(solid, (), rocks)
 
 PROPS = {

@@ -17,7 +17,7 @@ namespace QuestWater.EditorTools
         const string RootName = "Colliders";
         internal const string SeaFloor = "Sea floor";
         const int Grid = 512, Patches = 4, Quads = 32; // 0.56 m between points
-        const float Wade = -0.9f;                      // As deep as a visitor wades: the floor goes no lower.
+        internal const float Wade = -1.4f;             // As deep as a visitor wades, up to the neck: the floor goes no lower.
         const float Edge = 300f;                       // the world ends far behind the other islands
         const int Walkable = 0, Invisible = 21;        // Altspace layers: Default is ground, 21 is an unseen wall
 

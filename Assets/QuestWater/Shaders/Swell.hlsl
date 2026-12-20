@@ -11,6 +11,9 @@
 #include "World/SeaSet.hlsl"
 #include "World/SwellConst.hlsl"
 #else
+#undef SEA_LEVEL
+#undef SEA_WIND
+#undef SEA_MURK
 #define SEA_LEVEL 0.0
 #define SEA_WIND 1.0
 #define SEA_MURK 1.0
@@ -29,6 +32,13 @@ float SwellShelter(float2 xz)
     float width = 19.0 + 0.12 * max(along, 0.0);
     float shade = smoothstep(2.0, 16.0, along) * (1.0 - smoothstep(width * 0.55, width * 1.25, across)) * exp(-max(along, 0.0) / 120.0);
     return 1.0 - 0.8 * shade;
+}
+
+// What is left of the swell's height on the far sea. Beyond some 150 m the mesh has too few points for waves: there they are only shaded.
+float FarKeep(float2 xz)
+{
+    float away = max(max(abs(xz.x), abs(xz.y)) - 36.0, 0.0);
+    return exp(-away / 220.0) * (1.0 - smoothstep(40.0, 160.0, away));
 }
 
 struct SeaSample { float height; float2 velocity; float2 slope; };

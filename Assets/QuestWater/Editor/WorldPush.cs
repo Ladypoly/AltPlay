@@ -23,41 +23,54 @@ namespace QuestWater.EditorTools
             RoundA = { -0.940681f, -0.0522174f, 0.0244465f, -0.00334372f, -0.00251459f },
             RoundB = { -0.537791f, 0.10415f, -0.0458971f, 0.00117841f, 0.00544f },
             RoundC = { -0.115591f, 0.0315361f, -0.00919764f, 0.0018759f, 0.00102621f };
+        // Turns of the main wave for each metre on the open sea, as a polynomial of the same step; where it begins and which way it goes: SwellConst.hlsl.
+        static readonly float[] TurnsAMetre = { 0.0286703f, -0.0054552f, 0.0020421f, -0.0001309f, -0.0001896f };
+        static readonly Vector2 SwellWay = new(0.159318f, 0.987227f);
         // High waves and a high tide run up the beach faster. Seconds the wave comes later, for the first and second power of the way from
         // z = -18 to -4: always, for each e-fold of the height, for each metre of tide. Fitted to the solver at twelve settings.
         static readonly float[] LateOne = { 0.032f, -0.789f, -6.363f }, LateTwo = { 0.379f, -0.636f, 4.591f };
         const float WaveHigh = 0.15f; // metres above and below the calm sea, with the waves as they were made
 
-        // The block that shoves players: m/s as it meets them at the usual height of the waves, and seconds until it has run out.
-        const float BlockFast = 2.7f, BlockFor = 3, BlockTall = 0.45f;
+        // The push: metres a second at its strongest, at the usual height of the waves.
+        const float PushFast = 2f, BeltHigh = 0.1f, BeltOver = 0.02f;
         // Where in its turn the wave is as its front arrives, measured in the solver: at the usual height, and later for each step higher.
-        const float FrontTurn = -0.17f, FrontLater = 0.045f;
+        const float FrontTurn = -0.2f, FrontLater = 0.0125f;
+        // The solver takes at most so long a step in each frame (Begin() in WaterWorld.shader). Below 72 frames a second its waves are slower
+        // than the clock, and on their way from the rim they fall behind. Measured at 36, 50 and 80: by a little more than the time lost.
+        const float SolverStep = 0.013956f, LagMore = 1.27f;
+        // Walking, as the app has it on land, and up to the chest in water.
+        const float LandSpeed = 3.25f, LandGain = 4.6f, WadeSpeed = 1.75f, WadeGain = 2.4f;
+
+        static readonly Vector3 BeltAway = new(0, -20, -14);
 
         static void Pushes()
         {
-            Run(new GameObject("Force of the waves"), MomentGraph());
+            var moment = new GameObject("Force of the waves");
+            Run(moment, MomentGraph());
+            Vars(moment).Set("rate", 1f);
 
             var player = new GameObject("Waves push this player");
-            Run(player, ShoveGraph());
+            Run(player, BeltGraph());
             player.GetComponent<Variables>().declarations.Set("next push", 0f);
-            foreach (string name in new[] { "age", "armed", "deep", "at", "fast" }) player.GetComponent<Variables>().declarations.Set(name, name == "age" ? -1f : 0f);
-            string smooth = Folder + "/Smooth.physicMaterial";
-            var skin = AssetDatabase.LoadAssetAtPath<PhysicsMaterial>(smooth);
-            if (!skin) AssetDatabase.CreateAsset(skin = new PhysicsMaterial("Smooth"), smooth);
-            skin.dynamicFriction = skin.staticFriction = 0;
-            skin.frictionCombine = PhysicsMaterialCombine.Minimum;
+            foreach (string name in new[] { "wish", "speed", "away", "deep" }) player.GetComponent<Variables>().declarations.Set(name, 0f);
+            player.GetComponent<Variables>().declarations.Set("walk", LandSpeed);
+            player.AddComponent<BS.BSPlayerPhysics>();
+            string rough = Folder + "/Belt.physicMaterial";
+            var skin = AssetDatabase.LoadAssetAtPath<PhysicsMaterial>(rough);
+            if (!skin) AssetDatabase.CreateAsset(skin = new PhysicsMaterial("Belt"), rough);
+            skin.dynamicFriction = skin.staticFriction = 1;
             EditorUtility.SetDirty(skin);
-            AssetDatabase.DeleteAsset(Folder + "/Sea floor.physicMaterial");
-            var block = new GameObject("Wave block") { layer = 21 };
-            block.transform.position = new Vector3(0, -20, -14);
-            var shape = block.AddComponent<BoxCollider>();
-            shape.size = new Vector3(3, BlockTall, 0.5f);
+            foreach (string old in new[] { "Sea floor", "Smooth" }) AssetDatabase.DeleteAsset($"{Folder}/{old}.physicMaterial");
+            var belt = new GameObject("Wave belt") { layer = 21 };
+            belt.transform.position = BeltAway;
+            var shape = belt.AddComponent<BoxCollider>();
+            shape.size = new Vector3(0.9f, BeltHigh, 0.9f);
             shape.sharedMaterial = skin;
-            var mover = block.AddComponent<Rigidbody>();
+            var mover = belt.AddComponent<Rigidbody>();
             mover.isKinematic = true;
             mover.useGravity = false;
             mover.interpolation = RigidbodyInterpolation.None;
-            player.GetComponent<Variables>().declarations.Set("block", mover);
+            player.GetComponent<Variables>().declarations.Set("belt", mover);
 
             var drift = DriftGraph();
             foreach (var loose in UnityEngine.Object.FindObjectsByType<BS.BSSyncedObject>(FindObjectsSortMode.None))
@@ -68,6 +81,9 @@ namespace QuestWater.EditorTools
                 kept.Set("lift", Lift.TryGetValue(loose.name, out float lift) ? lift : 0f);
                 kept.Set("next drift", 0f);
                 kept.Set("loose", 1f); // 0: someone surfs on it, and the water no longer carries it along
+                // What can be ridden goes out on the open sea, see SwellGraph.
+                foreach (string name in new[] { "_QWSwellOpen", "_QWSwellUnder", "_QWSwellSlope", "next swell" }) kept.Set(name, 0f);
+                if (loose.GetComponentInChildren<BS.BSSeat>()) Run(loose.gameObject, SwellGraph(loose.name == "Surfboard"));
                 kept.Set("rights", Lift.ContainsKey(loose.name) && loose.name != "Beach ball" ? 0.5f : 0f);
             }
         }
@@ -140,10 +156,27 @@ namespace QuestWater.EditorTools
             Tell("_QWWaveA", Curve(g, Step(1400), RoundA, -500, 1400));
             Tell("_QWWaveB", Curve(g, Step(1700), RoundB, -500, 1700));
             Tell("_QWWaveC", Curve(g, Step(2000), RoundC, -500, 2000));
+            Tell("_QWSwellK", Curve(g, Step(2200), TurnsAMetre, -500, 2200));
             ValueOutput Late(float[] by, float y) => Times(g, Times(g, Plus(g, Sum(g, Do(g, typeof(Mathf), "Log", 600, y, Do(g, typeof(Mathf), "Max", 500, y, High(g, -300, y), 0.25f)), by[1], by[0], 700, y),
                 Times(g, Global(g, "_QWSetTide", 500, y + 300), null, 0.1f * by[2], 700, y + 300), 900, y), turns, 1, 1100, y), null, 1 / (float)Hour, 1200, y);
             Tell("_QWWaveD", Late(LateOne, 2400));
             Tell("_QWWaveE", Late(LateTwo, 3000));
+            // Its turn at the rim, and how much longer than by the clock it is under way from there, over the last few seconds.
+            var bends = Plus(g, Global(g, "_QWWaveB", 2600, 3400), Times(g, Global(g, "_QWWaveC", 2600, 3500), null, -1.5f, 2750, 3500), 2900, 3400);
+            Tell("_QWWaveRim", Plus(g, Global(g, "_QWWaveA", 2900, 3300), Times(g, bends, null, -1.5f, 3050, 3400), 3200, 3300));
+            ValueOutput Frame(float x, float y) => Do(g, typeof(Mathf), "Max", x + 150, y, Of(g, typeof(Time), "deltaTime", x, y), 0.001f);
+            ValueOutput Ratio(object over, ValueOutput under, float x, float y)
+            {
+                var part = Add(g, new ScalarDivide(), x, y);
+                if (over is ValueOutput o) o.ConnectToValid(part.dividend); else part.dividend.SetDefaultValue(over);
+                under.ConnectToValid(part.divisor);
+                return part.quotient;
+            }
+            var keeps = Keep(g, "rate", Do(g, typeof(Mathf), "Lerp", s.x - 100, 3700, KeptAs(g, "rate", s.x - 400, 3700),
+                Do(g, typeof(Mathf), "Min", s.x - 250, 3800, Ratio(SolverStep, Frame(s.x - 700, 3800), s.x - 450, 3800), 1f), Times(g, Frame(s.x - 700, 4000), null, 0.2f, s.x - 300, 4000)), s.x, 600);
+            s.Next(keeps.assign, keeps.assigned);
+            s.x += 400;
+            Tell("_QWWaveLag", Sum(g, Ratio(1f, Do(g, typeof(Mathf), "Max", s.x - 400, 3700, KeptAs(g, "rate", s.x - 600, 3700), 0.2f), s.x - 250, 3700), LagMore, -LagMore, s.x - 100, 3700));
             return SaveGraph("Wave moment", g);
         }
 
@@ -155,10 +188,12 @@ namespace QuestWater.EditorTools
         {
             ValueOutput U(float at) => Sum(g, Do(g, typeof(Mathf), "Clamp", x, at, z, -30f, 0f), 1 / 12f, 1, x + 150, at);
             var bend = Plus(g, Global(g, "_QWWaveB", x, y + 200), Times(g, U(y + 300), Global(g, "_QWWaveC", x, y + 400), 1, x + 350, y + 300), x + 500, y + 200);
-            var turn = Plus(g, Plus(g, Global(g, "_QWWaveNow", x, y), Global(g, "_QWWaveA", x, y + 100), x + 300, y), Times(g, U(y + 500), bend, 1, x + 650, y + 200), x + 800, y);
+            var turn = Plus(g, Global(g, "_QWWaveA", x, y + 100), Times(g, U(y + 500), bend, 1, x + 650, y + 200), x + 800, y);
             var way = Do(g, typeof(Mathf), "InverseLerp", x, y + 700, -18f, -4f, z);
             var late = Times(g, way, Plus(g, Global(g, "_QWWaveD", x + 300, y + 700), Times(g, way, Global(g, "_QWWaveE", x + 300, y + 800), 1, x + 500, y + 800), x + 650, y + 700), 1, x + 800, y + 700);
-            return Less(g, turn, late, x + 900, y);
+            // now + way up the beach + what the solver fell behind on that way
+            var up = Less(g, turn, late, x + 900, y);
+            return Plus(g, Global(g, "_QWWaveNow", x, y), Plus(g, up, Times(g, Less(g, up, Global(g, "_QWWaveRim", x + 800, y + 300), x + 1000, y + 300), Global(g, "_QWWaveLag", x + 800, y + 400), 1, x + 1100, y + 300), x + 1200, y), x + 1300, y);
         }
 
         /// <summary>How high the waves are set: 1 is the sea as it was made. The same as SEA_WAVES in SeaSet.hlsl.</summary>
@@ -188,121 +223,147 @@ namespace QuestWater.EditorTools
         }
 
         /// <summary>
-        /// Each wave shoves whoever stands in its way towards the beach. No force does that: feet hold against any push along the ground.
-        /// So an unseen low block comes with the front of the wave, as fast as the water and as strong as the waves are set, and takes the
-        /// feet along until it has run out. Whoever jumps in time has it pass below them. Each device has its own, for its own player.
+        /// 1 where the waves break, 0 on the open sea: about 14 m off the beach, less far at its sides, and further out the higher the waves
+        /// are. Measured in the solver, at the usual height and at the highest. further: metres added to that.
         /// </summary>
-        static ScriptGraphAsset ShoveGraph()
+        static ValueOutput InSurf(FlowGraph g, ValueOutput px, ValueOutput pz, float further, float x, float y)
         {
-            var g = new FlowGraph { title = "Waves push this player", summary = "Moves a low block with the front of each wave, against the player's feet." };
+            var side = Sum(g, px, 1, 1, x, y);
+            var line = Plus(g, Sum(g, Times(g, side, side, 1, x + 150, y), 0.009f, -14 - further, x + 300, y),
+                Times(g, Do(g, typeof(Mathf), "Min", x + 800, y + 200, High(g, x, y + 200), 3f), null, -1, x + 950, y + 200), x + 1100, y);
+            return Do(g, typeof(Mathf), "Clamp01", x + 1400, y, Times(g, Less(g, pz, line, x + 1200, y), null, 0.4f, x + 1300, y));
+        }
+
+        /// <summary>
+        /// The waves push whoever stands in them towards the island: softly as the front of one comes near, most just behind it, less and less
+        /// until it has passed, and a little back out with the undertow. How far the front is from the player is worked out, see Turn. No force
+        /// does it, as feet hold against any push along the ground. So an unseen belt lies under them, a finger above the sand, and carries them
+        /// as a moving walkway does. Whoever jumps is off it. The bands of the slings pull at it too. Each device has its own, for its own player.
+        /// Water also makes walking slower, the deeper the more.
+        /// </summary>
+        static ScriptGraphAsset BeltGraph()
+        {
+            var g = new FlowGraph { title = "Waves push this player", summary = "Moves a belt under the player's feet with each wave, and slows their steps in water." };
             Type body = typeof(Rigidbody);
-            ValueOutput Step(float x, float y) => Of(g, typeof(Time), "fixedDeltaTime", x, y);
             void Hold(Steps s, string name, ValueOutput value, float y = 600) { var keep = Keep(g, name, value, s.x, y); s.Next(keep.assign, keep.assigned); s.x += 500; }
-            // The floor below a place, whatever stands on it above the sea.
-            InvokeMember Floor(Steps s, ValueOutput z)
+            // What they stand on, looked for from about the hips down, below whatever they hold.
+            InvokeMember Floor(Steps s, float y)
             {
-                var from = Triple(g, s.x, 600);
-                PlayerAxis(g, "x", s.x - 200, 900).ConnectToValid(from.inputParameters[0]);
-                Give(from, 1, 0f);
-                z.ConnectToValid(from.inputParameters[2]);
+                var from = Triple(g, s.x, y);
+                PlayerAxis(g, "x", s.x - 200, y + 200).ConnectToValid(from.inputParameters[0]);
+                Sum(g, PlayerAxis(g, "y", s.x - 300, y + 300), 1, -0.7f, s.x - 150, y + 300).ConnectToValid(from.inputParameters[1]);
+                PlayerAxis(g, "z", s.x - 200, y + 400).ConnectToValid(from.inputParameters[2]);
                 s.Next(from.enter, from.exit);
-                var ray = Add(g, new InvokeMember(new Member(typeof(Physics), "Raycast", new[] { typeof(Vector3), typeof(Vector3), typeof(RaycastHit).MakeByRefType(), typeof(float), typeof(int) })), s.x, 600);
+                var ray = Add(g, new InvokeMember(new Member(typeof(Physics), "Raycast", new[] { typeof(Vector3), typeof(Vector3), typeof(RaycastHit).MakeByRefType(), typeof(float), typeof(int) })), s.x, y);
                 from.result.ConnectToValid(ray.inputParameters[0]);
                 Give(ray, 1, Vector3.down);
-                Give(ray, 3, 6f);
+                Give(ray, 3, 4f);
                 Give(ray, 4, 1);
                 s.Next(ray.enter, ray.exit);
                 return ray;
             }
-            ValueOutput Bottom(InvokeMember ray, float x, float y) => Of(g, typeof(Vector3), "y", x + 150, y, Of(g, typeof(RaycastHit), "point", x, y, ray.outputParameters[2]));
 
-            var runs = Ask(g, KeptAs(g, "age", -800, 900), true, -0.5f, -600, 600);
-            Add(g, new FixedUpdate(), -900, 600).trigger.ConnectToValid(runs.enter);
-
-            // ---- a block is on its way
-            var s = new Steps(g, runs.ifTrue, 0);
-            Hold(s, "age", Plus(g, KeptAs(g, "age", -300, 900), Step(-300, 1000), -100, 900));
-            var speed = Times(g, KeptAs(g, "fast", s.x - 500, 900), Sum(g, KeptAs(g, "age", s.x - 600, 1100), -1 / BlockFor, 1, s.x - 400, 1100), 1, s.x - 250, 900);
-            Hold(s, "at", Plus(g, KeptAs(g, "at", s.x - 300, 800), Times(g, speed, Step(s.x - 300, 1300), 1, s.x - 150, 1000), s.x - 50, 900));
-            // It ends when it has run out, when it has come below the player or past them, and at the line.
-            var left = Do(g, typeof(Mathf), "Min", s.x - 100, 900, Sum(g, KeptAs(g, "age", s.x - 600, 900), -1, BlockFor, s.x - 400, 900),
-                Do(g, typeof(Mathf), "Min", s.x - 200, 1100, Sum(g, Less(g, PlayerAxis(g, "z", s.x - 700, 1200), KeptAs(g, "at", s.x - 700, 1300), s.x - 500, 1200), 1, 0.6f, s.x - 350, 1200), Offshore(g, s.x - 700, 1700)));
-            var goes = Ask(g, left, true, 0f, s.x, 600);
-            s.Next(goes.enter, goes.ifTrue);
+            // ---- how strong now?
+            var s = new Steps(g, Often(g, "next push", 0.05f, -1200, 4600), 0);
+            var sole = Floor(s, 4600);
             s.x += 400;
-            var ground = Floor(s, KeptAs(g, "at", s.x - 200, 1200));
-            void Put_(Steps at, ValueOutput x, object y, ValueOutput z)
-            {
-                var to = Triple(g, at.x, 600);
-                x?.ConnectToValid(to.inputParameters[0]);
-                if (x == null) Give(to, 0, 0f);
-                if (y is ValueOutput o) o.ConnectToValid(to.inputParameters[1]); else Give(to, 1, y);
-                z.ConnectToValid(to.inputParameters[2]);
-                at.Next(to.enter, to.exit);
-                var move = Call(g, body, "MovePosition", at.x, 600, Kept(g, "block", at.x - 200, 800), to.result);
-                at.Next(move.enter, move.exit);
-            }
+            // Metres of water at the feet: the calm sea and some of a wave.
+            var wet = AskWhether(g, sole.result, s.x, 4600);
+            s.Next(wet.enter, wet.ifTrue);
+            var deep = Keep(g, "deep", Less(g, Sum(g, Global(g, "_QWSetTide", s.x - 500, 4900), 0.1f, 0.25f, s.x - 350, 4900),
+                Of(g, typeof(Vector3), "y", s.x - 350, 5100, Of(g, typeof(RaycastHit), "point", s.x - 500, 5100, sole.outputParameters[2])), s.x - 200, 4900), s.x, 4600);
+            s.Next(deep.assign, deep.assigned);
+            var dry = Keep(g, "deep", Plain(g, -1, s.x - 300, 5500), s.x, 5300);
+            wet.ifFalse.ConnectToValid(dry.assign);
+            s.x += 3000;
+            // Turns since the front was here, from a little before it.
+            var later = Times(g, Do(g, typeof(Mathf), "Max", 1800, 6400, Sum(g, Global(g, "_QWSetWaves", 1500, 6400), 1, -4, 1650, 6400), 0f), null, FrontLater, 1950, 6400);
+            var since = Keep(g, "since", Sum(g, Do(g, typeof(Mathf), "Repeat", 2300, 5800, Sum(g, Less(g, Turn(g, PlayerAxis(g, "z", 600, 5800), 800, 5800), later, 2100, 5800), 1, 0.1f - FrontTurn, 2200, 5800), 1f), 1, -0.1f, 2450, 5800), s.x, 4600);
+            s.Next(since.assign, since.assigned);
+            dry.assigned.ConnectToValid(since.assign);
+            s.x += 1500;
+            ValueOutput Ramp(float from, float to, float x, float y) => Do(g, typeof(Mathf), "SmoothStep", x + 200, y, 0f, 1f, Do(g, typeof(Mathf), "InverseLerp", x, y, from, to, KeptAs(g, "since", x - 200, y)));
+            var shape = Plus(g, Times(g, Ramp(-0.07f, 0.04f, s.x - 1400, 4900), Ramp(0.38f, 0.04f, s.x - 1400, 5100), 1, s.x - 1000, 4900),
+                Times(g, Ramp(0.42f, 0.6f, s.x - 1400, 5300), Ramp(0.93f, 0.8f, s.x - 1400, 5500), -0.28f, s.x - 1000, 5300), s.x - 800, 4900);
+            var strong = Times(g, Do(g, typeof(Mathf), "Min", s.x - 900, 5800, Times(g, High(g, s.x - 1700, 5800), null, 0.65f, s.x - 1000, 5800), 2f), Offshore(g, s.x - 1300, 6300), PushFast, s.x - 700, 5800);
+            // Less where it is shallow, none outside the surf, for whoever rides something or walks between the walls of the parted sea.
+            var here = Times(g, Do(g, typeof(Mathf), "InverseLerp", s.x - 900, 6900, 0.08f, 0.5f, KeptAs(g, "deep", s.x - 1100, 6900)), InSurf(g, PlayerAxis(g, "x", s.x - 3000, 7600), PlayerAxis(g, "z", s.x - 3000, 7900), 0, s.x - 2700, 7600), 1, s.x - 700, 6900);
+            var free = Do(g, typeof(Mathf), "InverseLerp", s.x - 700, 7300, 0.4f, 0.6f, Do(g, typeof(Mathf), "Abs", s.x - 850, 7300, Less(g, Of(g, typeof(Time), "time", s.x - 1200, 7300), Global(g, "_QWRides", s.x - 1200, 7400), s.x - 1000, 7300)));
+            Hold(s, "wish", Times(g, Times(g, shape, strong, 1, s.x - 500, 4900), Times(g, here, free, 1, s.x - 500, 6900), 1, s.x - 250, 4900), 4600);
+
+            // ---- steps, in quarters of a metre a second
+            s.x += 300;
+            ValueOutput Wades(float land, float wade, float x, float y) => Sum(g, Do(g, typeof(Mathf), "InverseLerp", x, y, 0.15f, 1.15f, KeptAs(g, "deep", x - 200, y)), wade - land, land, x + 200, y);
+            var walk = Keep(g, "walks", Times(g, Do(g, typeof(Mathf), "Round", s.x - 200, 4900, Times(g, Wades(LandSpeed, WadeSpeed, s.x - 800, 4900), null, 4, s.x - 400, 4900)), null, 0.25f, s.x - 100, 4900), s.x, 4600);
+            s.Next(walk.assign, walk.assigned);
             s.x += 500;
-            Put_(s, PlayerAxis(g, "x", s.x - 300, 900), Sum(g, Bottom(ground, s.x - 500, 1000), 1, BlockTall / 2 - 0.03f, s.x - 200, 1000), KeptAs(g, "at", s.x - 300, 1200));
-            var e = new Steps(g, goes.ifFalse, s.x + 600);
-            Hold(e, "age", Plain(g, -1, e.x - 200, 900));
-            PutAway(e);
-            void PutAway(Steps at)
+            var other = Ask(g, Do(g, typeof(Mathf), "Abs", s.x - 250, 4900, Less(g, KeptAs(g, "walks", s.x - 600, 4900), KeptAs(g, "walk", s.x - 600, 5000), s.x - 400, 4900)), true, 0.1f, s.x, 4600);
+            s.Next(other.enter, other.ifTrue);
+            s.x += 400;
+            Hold(s, "walk", KeptAs(g, "walks", s.x - 200, 4900), 4600);
+            foreach (var (key, value) in new[] { ("physics_move_speed", KeptAs(g, "walk", s.x, 5000)), ("physics_move_acceleration", Wades(LandGain, WadeGain, s.x + 200, 5300)) })
             {
-                var to = Add(g, new SetMember(new Member(body, "position")), at.x, 600);
-                Kept(g, "block", at.x - 200, 800).ConnectToValid(to.target);
-                Add(g, new Literal(typeof(Vector3), new Vector3(0, -20, -14)), at.x - 200, 900).output.ConnectToValid(to.input);
-                at.Next(to.assign, to.assigned);
+                var set = Add(g, new SetPlayerPhysics(), s.x, 4600);
+                set.key.SetDefaultValue(key);
+                value.ConnectToValid(set.value);
+                s.Next(set.inputTrigger, set.outputTrigger);
+                s.x += 500;
             }
 
-            // ---- none is: has the front of a wave reached them?
-            s = new Steps(g, runs.ifFalse, 600);
-            void Must(ValueOutput a, bool above, object than) { var ask = Ask(g, a, above, than, s.x, 4600); s.Next(ask.enter, ask.ifTrue); s.x += 900; }
-            s.x = 2600;
-            var since = Do(g, typeof(Mathf), "Repeat", 2000, 5000, Sum(g, Less(g, Turn(g, PlayerAxis(g, "z", -200, 5000), 0, 5000), Times(g, Do(g, typeof(Mathf), "Max", 1000, 6400, Sum(g, Global(g, "_QWSetWaves", 700, 6400), 1, -4, 850, 6400), 0f), null, FrontLater, 1200, 6400), 1500, 5000), 1, -FrontTurn, 1700, 5000), 1f);
-            var now = Keep(g, "deep", since, s.x, 4600); // how far past its front the wave is here
-            s.Next(now.assign, now.assigned);
+            // ---- the belt
+            s = new Steps(g, Add(g, new FixedUpdate(), -900, 600).trigger, 0);
+            Hold(s, "speed", Do(g, typeof(Mathf), "MoveTowards", -100, 900, KeptAs(g, "speed", -400, 900), KeptAs(g, "wish", -400, 1000), Times(g, Of(g, typeof(Time), "fixedDeltaTime", -500, 1100), null, 8, -300, 1100)));
+            var towards = Triple(g, s.x, 600); // the middle of the island
+            Sum(g, PlayerAxis(g, "x", s.x - 400, 900), -1, 0, s.x - 200, 900).ConnectToValid(towards.inputParameters[0]);
+            Give(towards, 1, 0f);
+            Sum(g, PlayerAxis(g, "z", s.x - 400, 1100), -1, 12, s.x - 200, 1100).ConnectToValid(towards.inputParameters[2]);
+            s.Next(towards.enter, towards.exit);
+            var wave = Do(g, typeof(Vector3), "ClampMagnitude", s.x, 1300, towards.result, 1f);
+            s.x += 600;
+            var all = Triple(g, s.x, 600);
+            ValueOutput Pulls(string axis, float y) => Plus(g, Times(g, Of(g, typeof(Vector3), axis, s.x - 400, y, wave), KeptAs(g, "speed", s.x - 400, y + 100), 1, s.x - 250, y), Global(g, "_QWLean" + axis.ToUpper(), s.x - 250, y + 150), s.x - 100, y);
+            Pulls("x", 900).ConnectToValid(all.inputParameters[0]);
+            Give(all, 1, 0f);
+            Pulls("z", 1300).ConnectToValid(all.inputParameters[2]);
+            s.Next(all.enter, all.exit);
             s.x += 400;
-            var due = Ask(g, KeptAs(g, "deep", s.x - 200, 4900), false, 0.12f, s.x, 4600);
-            s.Next(due.enter, due.ifTrue);
-            due.ifFalse.ConnectToValid(Keep(g, "armed", Plain(g, 1, s.x + 100, 5400), s.x + 300, 5200).assign); // one block for each wave
+            var moves = Ask(g, Of(g, typeof(Vector3), "magnitude", s.x - 200, 900, all.result), true, 0.04f, s.x, 600);
+            s.Next(moves.enter, moves.ifTrue);
             s.x += 500;
-            Must(KeptAs(g, "armed", s.x - 200, 4900), true, 0.5f);
-            Must(PlayerAxis(g, "z", s.x - 200, 4900), true, -24f);
-            Must(Offshore(g, s.x - 200, 5000), true, 0.1f);
-            // Not whoever rides something, or walks between the walls of the parted sea.
-            Must(Do(g, typeof(Mathf), "Abs", s.x - 200, 4900, Less(g, Of(g, typeof(Time), "time", s.x - 500, 4900), Global(g, "_QWRides", s.x - 500, 5000), s.x - 350, 4900)), true, 0.5f);
-            s.x += 900;
-            Must(High(g, s.x - 1200, 4900), true, 0.2f);
-            s.x += 900;
-            var fast = Keep(g, "fast", Times(g, Do(g, typeof(Mathf), "Min", s.x - 250, 4900, Sum(g, High(g, s.x - 1200, 4900), 0.45f, 0.5f, s.x - 400, 4900), 1.9f), null, BlockFast, s.x - 150, 4900), s.x, 4600);
-            s.Next(fast.assign, fast.assigned);
+            var ground = Floor(s, 600);
+            s.x += 300;
+            var stands = AskWhether(g, ground.result, s.x, 600);
+            s.Next(stands.enter, stands.ifTrue);
+            s.x += 800;
+            ValueOutput Hit(string what, float x, float y) => Of(g, typeof(RaycastHit), what, x, y, ground.outputParameters[2]);
+            var at = Add(g, new InvokeMember(new Member(typeof(Vector3), "op_Addition", new[] { typeof(Vector3), typeof(Vector3) })), s.x, 600);
+            Hit("point", s.x - 300, 900).ConnectToValid(at.inputParameters[0]);
+            Do(g, typeof(Vector3), "op_Multiply", s.x - 150, 1100, Hit("normal", s.x - 300, 1100), BeltOver - BeltHigh / 2).ConnectToValid(at.inputParameters[1]);
+            s.Next(at.enter, at.exit);
+            s.x += 600;
+            // It starts as far back as it goes in this step, so it always lies under the feet.
+            var along = Do(g, typeof(Vector3), "ProjectOnPlane", s.x - 400, 900, all.result, Hit("normal", s.x - 600, 1000));
+            var back = Add(g, new SetMember(new Member(body, "position")), s.x, 600);
+            Kept(g, "belt", s.x - 200, 800).ConnectToValid(back.target);
+            Do(g, typeof(Vector3), "op_Subtraction", s.x - 100, 1000, at.result, Do(g, typeof(Vector3), "op_Multiply", s.x - 250, 1000, along, Of(g, typeof(Time), "fixedDeltaTime", s.x - 400, 1100))).ConnectToValid(back.input);
+            s.Next(back.assign, back.assigned);
+            var lies = Add(g, new SetMember(new Member(body, "rotation")), s.x + 200, 600);
+            Kept(g, "belt", s.x, 800).ConnectToValid(lies.target);
+            Do(g, typeof(Quaternion), "FromToRotation", s.x, 1300, Vector3.up, Hit("normal", s.x - 200, 1300)).ConnectToValid(lies.input);
+            s.Next(lies.assign, lies.assigned);
             s.x += 400;
-            var sole = Floor(s, PlayerAxis(g, "z", s.x - 200, 1000));
-            s.x += 400;
-            // In the water with their feet on its floor. Above it, in a jump, on the jetty or on a boulder, they have escaped this wave.
-            var low = Ask(g, Less(g, PlayerAxis(g, "y", s.x - 400, 4900), Bottom(sole, s.x - 500, 5000), s.x - 200, 4900), false, 2.0f, s.x, 4600);
-            s.Next(low.enter, low.ifTrue);
-            low.ifFalse.ConnectToValid(Keep(g, "armed", Plain(g, 0, s.x + 100, 5400), s.x + 300, 5200).assign);
-            s.x += 900;
-            Must(Less(g, Sum(g, Global(g, "_QWSetTide", s.x - 500, 4900), 0.1f, 0.3f, s.x - 350, 4900), Bottom(sole, s.x - 500, 5000), s.x - 200, 4900), true, 0.2f);
-            var spent = Keep(g, "armed", Plain(g, 0, s.x - 100, 4900), s.x, 4600);
-            s.Next(spent.assign, spent.assigned);
-            s.x += 400;
-            var start = Keep(g, "at", Sum(g, PlayerAxis(g, "z", s.x - 400, 4900), 1, -0.95f, s.x - 200, 4900), s.x, 4600);
-            s.Next(start.assign, start.assigned);
-            s.x += 400;
-            var place = Triple(g, s.x, 4600);
-            PlayerAxis(g, "x", s.x - 200, 4900).ConnectToValid(place.inputParameters[0]);
-            Sum(g, Bottom(sole, s.x - 500, 5200), 1, BlockTall / 2 - 0.03f, s.x - 200, 5200).ConnectToValid(place.inputParameters[1]);
-            KeptAs(g, "at", s.x - 200, 5400).ConnectToValid(place.inputParameters[2]);
-            s.Next(place.enter, place.exit);
-            var set = Add(g, new SetMember(new Member(body, "position")), s.x, 4600);
-            Kept(g, "block", s.x - 200, 4800).ConnectToValid(set.target);
-            place.result.ConnectToValid(set.input);
-            s.Next(set.assign, set.assigned);
-            s.x += 400;
-            s.last.ConnectToValid(Keep(g, "age", Plain(g, 0, s.x - 200, 4900), s.x, 4600).assign);
+            var go = Call(g, body, "MovePosition", s.x, 600, Kept(g, "belt", s.x - 200, 800), at.result);
+            s.Next(go.enter, go.exit);
+            Hold(s, "away", Plain(g, 0, s.x - 200, 900));
+
+            var lying = Ask(g, KeptAs(g, "away", 3000, -700), false, 0.5f, 3300, -900);
+            moves.ifFalse.ConnectToValid(lying.enter);
+            stands.ifFalse.ConnectToValid(lying.enter);
+            var off = Add(g, new SetMember(new Member(body, "position")), 3700, -900);
+            Kept(g, "belt", 3500, -700).ConnectToValid(off.target);
+            Add(g, new Literal(typeof(Vector3), BeltAway), 3500, -600).output.ConnectToValid(off.input);
+            lying.ifTrue.ConnectToValid(off.assign);
+            off.assigned.ConnectToValid(Keep(g, "away", Plain(g, 1, 3800, -600), 4000, -900).assign);
             return SaveGraph("Waves push players", g);
         }
 
@@ -331,7 +392,8 @@ namespace QuestWater.EditorTools
             low.ifFalse.ConnectToValid(heavy.assign);
             var wave = Wave(g, Place("z", 0, 1000), 300, 1000);
             // How far it is under water. The ground holds it up by itself, so nothing has to be known about that.
-            var under = Keep(g, "under", Less(g, Plus(g, Level(g, wave, Place("z", 1300, 1200), 1500, 1000), KeptAs(g, "lift", 2300, 1300), 2500, 1000), Place("y", 2400, 1450), 2750, 1000), 2900, 600);
+            var level = Do(g, typeof(Mathf), "Lerp", 2400, 1000, Level(g, wave, Place("z", 1300, 1200), 1500, 1000), KeptAs(g, "_QWSwellUnder", 2100, 1700), KeptAs(g, "_QWSwellOpen", 2100, 1800));
+            var under = Keep(g, "under", Less(g, Plus(g, level, KeptAs(g, "lift", 2300, 1300), 2500, 1000), Place("y", 2400, 1450), 2750, 1000), 2900, 600);
             s.Next(under.assign, under.assigned);
             s.x = 3200;
             var wet = Ask(g, KeptAs(g, "under", s.x - 300, 900), true, -0.06f, s.x, 600);

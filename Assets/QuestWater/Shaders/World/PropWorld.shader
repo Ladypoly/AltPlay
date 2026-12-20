@@ -104,9 +104,7 @@ Shader "QuestWater/World/Prop"
                 }
                 #endif
                 float3 fromEye = ws - GetCameraPositionWS();
-                half amount = half(1.0 - exp(-length(fromEye) * 0.0016));
-                half3 d = half3(normalize(fromEye));
-                o.haze = half4(SkyColor(half3(d.x, 0.02h, d.z)) * amount, 1.0h - amount);
+                o.haze = HazeOver(fromEye);
                 #ifndef BAKED
                 o.n = half3(TransformObjectToWorldNormal(v.n));
                 o.toEye = -fromEye;

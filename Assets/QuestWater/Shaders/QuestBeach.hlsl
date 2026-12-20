@@ -52,7 +52,15 @@ float4 Rounded(Texture2D map, float2 uv)
          + high.y * (low.x * SAMPLE_TEXTURE2D_LOD(map, sampler_LinearClamp, float2(a.x, b.y), 0) + high.x * SAMPLE_TEXTURE2D_LOD(map, sampler_LinearClamp, b, 0));
 }
 
+// The Quest's graphics chip places every triangle twice: first by a cut-down copy of the vertex shader, to sort it into the tiles of the
+// screen, then to draw it. With the table of the swell in here the two did not agree, and where a tile missed a triangle the sky showed
+// through, cut off along the tile. So the world's water takes its height from textures alone: worked out once, for both.
+#if defined(QW_WORLD) && defined(FAR_SEA)
+TEXTURE2D_FLOAT(_QWFar); // a texel for each point of the mesh: height, slope
+struct Attributes { float3 pos : POSITION; float2 point_ : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
+#else
 struct Attributes { float3 pos : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
+#endif
 struct Varyings
 {
     float4 cs : SV_POSITION;
@@ -62,6 +70,9 @@ struct Varyings
 #else
     half steep : TEXCOORD1;
 #endif
+#ifdef QW_WORLD
+    half under : TEXCOORD2; // 1 while the eyes are under water: then the floor is drawn and not the water over it
+#endif
     UNITY_VERTEX_OUTPUT_STEREO
 };
 
@@ -69,25 +80,38 @@ struct Varyings
 // with nothing under it, so from below there would only be wrong colours. Both eyes use the point between them.
 float BelowEyes(float3 p, float depth)
 {
-#if defined(USING_STEREO_MATRICES)
-    float3 eye = 0.5 * (unity_StereoWorldSpaceCameraPos[0] + unity_StereoWorldSpaceCameraPos[1]);
-#else
-    float3 eye = GetCameraPositionWS();
-#endif
+    float3 eye = MiddleEye();
     float top = eye.y - 0.25 + 0.4 * length(p.xz - eye.xz);
     return p.y - clamp(p.y - top, 0.0, max(depth, 0.0));
 }
 
+#if defined(QW_WORLD) && !defined(FAR_SEA)
+// The fine square of sand that goes along with the player (FinePatch() in WorldTools.cs; its points have y = 1). It moves in steps of half a
+// metre, so its points always fall on the same places of the beach, and its rim on points of the mesh below, to the last bit: no gaps.
+// Returns its middle, and whether it is there.
+#define PATCH_HALF 3.0
+float3 FinePatch()
+{
+    float2 off = MiddleEye().xz - DIG_CENTRE, away = abs(off);
+    float2 at = DIG_CENTRE + clamp(round(off * 2.0) * 0.5, -7.0, 7.0);
+    return float3(at, _QWFinePatch > 0.5 && max(away.x, away.y) < 0.5 * DIG_SIDE + PATCH_HALF ? 1.0 : 0.0);
+}
+#endif
+
 Varyings Vert(Attributes v)
 {
     Varyings o = (Varyings)0;
-#if defined(QW_WORLD) && defined(FAR_SEA)
-    SwellNow();
-#endif
     UNITY_SETUP_INSTANCE_ID(v);
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
     float3 p = v.pos;
-#ifdef FAR_SEA
+#if defined(FAR_SEA) && defined(QW_WORLD)
+    float3 swell = LOAD_TEXTURE2D_LOD(_QWFar, int2(v.point_ + 0.5), 0).xyz;
+    p.y += swell.x;
+    o.slope = half2(swell.yz);
+    o.under = UnderWater() > 0.0 ? 1.0h : 0.0h;
+    if (o.under > 0.5h) p.y = -2.2 - 2.5 * smoothstep(36.0, 80.0, max(abs(p.x), abs(p.z)));
+    else p.y = BelowEyes(p, 2.0);
+#elif defined(FAR_SEA)
     float away = max(max(abs(p.x), abs(p.z)) - 0.5 * _QWDomain, 0.0);
     float keep = exp(-away / 220.0);
     SeaSample s = SeaAt(p.xz);
@@ -95,6 +119,14 @@ Varyings Vert(Attributes v)
     o.slope = s.slope * keep;
     p.y = BelowEyes(p, 2.0);
 #else
+    #ifdef QW_WORLD
+    float3 patch_ = FinePatch();
+    bool fine = p.y > 0.5;
+    float2 aside = abs(p.xz - patch_.xy);
+    // Either the fine points or those they stand in for. A triangle with a corner at zero, w too, has no area: it is not drawn.
+    if (fine ? patch_.z < 0.5 : patch_.z > 0.5 && max(aside.x, aside.y) < PATCH_HALF - 0.06) return o;
+    if (fine) p = float3(p.x + patch_.x, 0.0, p.z + patch_.y);
+    #endif
     float2 at = p.xz / _QWDomain + 0.5;
     float4 drawn;
     UNITY_BRANCH
@@ -105,18 +137,12 @@ Varyings Vert(Attributes v)
     LayOver(p.xz, drawn.x, drawn.y, SAMPLE_TEXTURE2D_LOD(_QWSand, sampler_LinearClamp, at, 0));
     #endif
     #ifdef QW_WORLD
-    // Towards its rim it takes the very height of the far sea, so that both meet. Below the rim hangs an apron (y = -1): whoever
-    // swims out there looks at the seam from the other side.
-    float rim = smoothstep(31.0, 35.5, max(abs(p.x), abs(p.z)));
-    UNITY_BRANCH
-    if (rim > 0.0)
-    {
-        SwellNow();
-        drawn.xy = lerp(drawn.xy, float2(SeaAt(p.xz).height + SEA_LEVEL, 2.0), rim);
-    }
+    // Below the rim hangs an apron (y = -1): whoever swims out there looks at the seam from the other side.
     float apron = p.y;
     p.y = drawn.x;
     p.y = BelowEyes(p, drawn.y) + apron;
+    o.under = UnderWater() > 0.0 ? 1.0h : 0.0h;
+    if (o.under > 0.5h) p.y = drawn.x - max(drawn.y, 0.0);
     #else
     p.y = drawn.x;
     p.y = BelowEyes(p, drawn.y);
@@ -127,18 +153,43 @@ Varyings Vert(Attributes v)
     return o;
 }
 
-half4 Frag(Varyings i) : SV_Target
+// The Quest's graphics chip keeps a coarse depth buffer (LRZ) of blocks of pixels, to turn away early what is hidden. Moving water filled it
+// wrongly: the sea and the sky above its edge were turned away, in blocks that stayed in the camera's plain blue, with thin lines of sky
+// along them. It never shows on a PC. So neither water may fill it, and the far sea, which writes its own depth, does not ask it either.
+half4 Frag(Varyings i
+#if defined(QW_WORLD) && defined(FAR_SEA)
+    , out float ownDepth : SV_Depth
+#endif
+    ) : SV_Target
 {
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
-#ifdef FAR_SEA
-    // Never true. But a shader that may drop pixels does not fill the coarse depth buffer (LRZ) of the Quest's graphics chip. Filled by
-    // the far sea it turned away the far sea itself and the sky behind it: whole triangles stayed in the camera's plain blue.
-    clip(i.ws.y + 1000.0);
+#ifdef QW_WORLD
+    clip(i.ws.y + 1000.0); // never drops anything, but a shader that could does not fill it
+    #ifdef FAR_SEA
+    ownDepth = i.cs.z;
+    #endif
 #endif
     float3 fromEye = i.ws - GetCameraPositionWS();
     float dist = length(fromEye);
     half3 V = half3(-fromEye / dist);
     float2 xz = i.ws.xz;
+
+    #ifdef QW_WORLD
+    float2 alongX = ddx(xz), alongY = ddy(xz);
+    UNITY_BRANCH
+    if (i.under > 0.5h)
+    {
+        // The floor, with the light that the waves gather on it.
+        half3 ground_ = SAMPLE_TEXTURE2D_GRAD(_PatternTex, sampler_PatternTex, xz * 0.47, alongX * 0.47, alongY * 0.47).xyz;
+        half3 wide = SAMPLE_TEXTURE2D_GRAD(_PatternTex, sampler_PatternTex, xz * 0.043, alongX * 0.043, alongY * 0.043).xyz;
+        half net = SAMPLE_TEXTURE2D_GRAD(_DetailTex, sampler_DetailTex, xz * 0.22 + (wide.xy - 0.5h) * 0.1 + _QWTime * (47.0 / 3600.0), alongX * 0.22, alongY * 0.22).z;
+        net *= SAMPLE_TEXTURE2D_GRAD(_DetailTex, sampler_DetailTex, xz.yx * 0.17 - _QWTime * (33.0 / 3600.0), alongX.yx * 0.17, alongY.yx * 0.17).z + 0.35h;
+        half3 c = half3(0.30, 0.27, 0.20) * (0.72h + 0.42h * ground_.y + 0.3h * (ground_.z - 0.5h));
+        c *= 1.0h - 0.6h * smoothstep(0.5h, 0.72h, wide.x * 0.6h + wide.y * 0.4h + 0.12h * (ground_.x - 0.5h)) * half(smoothstep(-0.5, -1.2, i.ws.y));
+        c *= SKY_AMBIENT + SUN_COLOR * (0.25h + 1.7h * net);
+        return half4(Tone(UnderFog(c, fromEye)), 1.0h);
+    }
+    #endif
 
     half2 r1 = SAMPLE_TEXTURE2D(_DetailTex, sampler_DetailTex, xz * 0.31 + _QWTime * float2(76.0 / 3600.0, 122.0 / 3600.0)).xy * 2.0h - 1.0h;
     half2 r2 = r1.yx * half2(-0.7h, 0.7h);

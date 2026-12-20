@@ -19,7 +19,7 @@ namespace QuestWater.EditorTools
         static readonly Vector3 LandAt = new(-2.5f, 0, 3f);
         const float Grabbed = 1.05f, Thrown = 1.6f, ArmTime = 3.4f; // seconds from its coming up
         const float UpSpeed = 11f;                                  // m/s, so 2.2 s in the air
-        const float SeaFloor = -0.9f;                               // where players stand out there, see ColliderBake
+        const float SeaFloor = ColliderBake.Wade;                   // where players stand out there
         const string Word = "tentacle";                             // what its messages begin with
         const int Bones = 30, OtherArms = 8;
 
@@ -337,7 +337,10 @@ namespace QuestWater.EditorTools
             var low = Ask(g, PlayerAxis(g, "y", -300, 260), false, 1.8f, -100, 0);
             past.ifFalse.ConnectToValid(low.enter);
             var drawn = Keep(g, "past", Add(g, new Literal(typeof(bool), true), 100, 200).output, 200, 0);
-            low.ifTrue.ConnectToValid(drawn.assign);
+            // Nor does who rides the surfboard.
+            var afoot = Ask(g, Afloat(g, 0, 400), true, 0.5f, 100, 0);
+            low.ifTrue.ConnectToValid(afoot.enter);
+            afoot.ifTrue.ConnectToValid(drawn.assign);
             var near = Ask(g, PlayerAxis(g, "z", 400, 260), true, TooFar - 10, 600, 0);
             drawn.assigned.ConnectToValid(near.enter);
             var aside = Ask(g, Do(g, typeof(Mathf), "Abs", 800, 260, PlayerAxis(g, "x", 700, 260)), false, 40f, 1000, 0);

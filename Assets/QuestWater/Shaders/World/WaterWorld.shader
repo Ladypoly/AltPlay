@@ -222,7 +222,17 @@ Shader "QuestWater/World/Water"
                 SurfaceCell(Begin(v), foam, surf);
                 // A front that moves on fills its next cells over a few frames, not in one: that was the jitter along it.
                 float4 was = tex2Dlod(_SelfTexture2D, float4(v.globalTexcoord.xy, 0, 0));
-                return dot(abs(was), 1) == 0.0 ? surf : lerp(was, surf, 1.0 - exp(-40.0 * _FrameDt));
+                surf = dot(abs(was), 1) == 0.0 ? surf : lerp(was, surf, 1.0 - exp(-40.0 * _FrameDt));
+                // At its rim it takes the very height of the far sea, so that both meet.
+                float2 p = CellPosition(Begin(v));
+                float rim = smoothstep(34.0, 35.5, max(abs(p.x), abs(p.y)));
+                [branch] if (rim > 0.0)
+                {
+                    SwellNow();
+                    SeaSample sea = SeaAt(p);
+                    surf = lerp(surf, float4(sea.height + SEA_LEVEL, 2.0, sea.slope), rim);
+                }
+                return surf;
             }
             ENDHLSL
         }
@@ -349,6 +359,43 @@ Shader "QuestWater/World/Water"
                 pace = min(pace, 4.0);
                 float3 out_ = float3(0.4 * speed.x, 0.9 + 0.65 * pace * (0.6 + 0.4 * r.z), 0.4 * speed.z) + float3(r.x, 0.0, r.y) * (0.35 + 0.35 * pace);
                 return first ? float4(p.x, level + 0.02, p.y, 0.45 + 0.25 * r.z + 0.08 * pace) : float4(out_, 0);
+            }
+            ENDHLSL
+        }
+        Pass
+        {
+            // The far sea: a texel for each point of its mesh, the same places as in FarSea() of BeachMeshes.cs.
+            Name "Far swell"
+            HLSLPROGRAM
+            #pragma vertex CustomRenderTextureVertexShader
+            #pragma fragment Frag
+            float _QWMeX, _QWMeY, _QWMeZ;
+            float4 Frag(v2f_customrendertexture v) : SV_Target
+            {
+                const float side = 64.0, rings = 36.0, half_ = 0.5 * _Domain, reach = 2500.0;
+                int2 at = int2(v.globalTexcoord.xy * float2(_CustomRenderTextureWidth, _CustomRenderTextureHeight));
+                if (at.y == 38)
+                {
+                    // For Under.hlsl: is this player's head under water? Measured against the still sea, or the view would change over with every
+                    // wave; the sea is pressed down before the eyes then (BelowEyes). It takes 10 cm to go under, and the surface to come up.
+                    // x: the still level, y: a mark that this is here, z: 1 under water, w: how deep.
+                    float2 head = float2(_QWMeX, _QWMeZ);
+                    float4 was = tex2Dlod(_SelfTexture2D, float4(0.5 / _CustomRenderTextureWidth, 38.5 / _CustomRenderTextureHeight, 0, 0));
+                    bool before = abs(was.y - 7.0) < 0.1 && was.z > 0.5, water = true;
+                    float deep = SEA_LEVEL - _QWMeY;
+                    if (max(abs(head.x), abs(head.y)) < 35.5) // not in a dry pit
+                        water = tex2Dlod(_State, float4((floor((head / _Domain + 0.5) * 512.0) + 0.5) / 512.0, 0, 0)).x > 0.05;
+                    bool under = water && deep > (before ? 0.0 : 0.1) && dot(abs(float3(head, _QWMeY)), 1) > 0.0;
+                    return float4(SEA_LEVEL, 7.0, under ? 1.0 : 0.0, deep);
+                }
+                float i = at.x, r = at.y, t = 2.0 * fmod(i, side) / side - 1.0;
+                int edge = at.x / 64;
+                float2 p = edge == 0 ? float2(t, -1.0) : edge == 1 ? float2(1.0, t) : edge == 2 ? float2(-t, 1.0) : float2(-1.0, -t);
+                p = lerp(p, normalize(p), max(r - 1.0, 0.0) / rings) * (at.y == 0 ? half_ - 0.5 : half_ * pow(reach / half_, (r - 1.0) / rings));
+                SwellNow();
+                SeaSample sea = SeaAt(p);
+                float keep = exp(-max(max(abs(p.x), abs(p.y)) - half_, 0.0) / 220.0);
+                return float4(sea.height * FarKeep(p) + SEA_LEVEL, sea.slope * keep, 0.0);
             }
             ENDHLSL
         }

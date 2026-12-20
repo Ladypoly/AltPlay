@@ -30,6 +30,7 @@ namespace QuestWater
         {
             int around = perSide * 4;
             var vertices = new List<Vector3>();
+            var points = new List<Vector2>(); // which one it is: its texel in the world's texture of the far sea
             var indices = new List<int>();
             float grow = Mathf.Pow(reach / half, 1f / rings);
             rings++; // the apron is one more
@@ -46,6 +47,7 @@ namespace QuestWater
                     // Square at the seam, round at the horizon.
                     p = Vector2.Lerp(p, p.normalized, Mathf.Max(r - 1, 0) / (rings - 1f));
                     vertices.Add(new Vector3(p.x * s, y, p.y * s));
+                    points.Add(new Vector2(i, r));
                 }
             }
             for (int r = 0; r < rings; r++)
@@ -54,7 +56,9 @@ namespace QuestWater
                     int a = r * around + i, b = r * around + (i + 1) % around;
                     indices.AddRange(new[] { a, b, a + around, b, b + around, a + around });
                 }
-            return Build("Far sea", vertices.ToArray(), indices.ToArray(), new Bounds(Vector3.zero, new Vector3(reach * 2, 8, reach * 2)));
+            var mesh = Build("Far sea", vertices.ToArray(), indices.ToArray(), new Bounds(Vector3.zero, new Vector3(reach * 2, 8, reach * 2)));
+            mesh.SetUVs(0, points);
+            return mesh;
         }
 
         public static Mesh Rock(int seed)

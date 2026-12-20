@@ -145,12 +145,15 @@ Shader "QuestWater/World/Touch"
             sampler2D _QWWet; // the foam map, set by a graph: as a material texture it would close a circle of updates
 
             float4 Sand(float2 uv) { return tex2Dlod(_SelfTexture2D, float4(uv, 0, 0)); }
+            // What a mould or the trowel packed keeps its shape to the millimetre, whatever lies beside it, until water or feet soften it.
+            #define PACKED 1.5
             // Steepest slope that stands: 32 degrees dry, 52 damp, nearly upright when packed.
             float Holds(float firm) { return firm < 1.0 ? lerp(0.62, 1.3, firm) : lerp(1.3, 9.0, firm - 1.0); }
             // Sand sliding in from one side. Both sides work out the same amount, so none is lost.
             float Slide(float4 here, float4 there, float cell)
             {
                 float d = there.x - here.x;
+                if ((d > 0.0 ? there.y : here.y) > PACKED) return 0.0;
                 return 0.2 * sign(d) * max(abs(d) - cell * 0.5 * (Holds(here.y) + Holds(there.y)), 0.0);
             }
             float Hash(float3 p) { p = frac(p * 0.1031); p += dot(p, p.zyx + 31.32); return frac((p.x + p.y) * p.z); }
@@ -167,12 +170,14 @@ Shader "QuestWater/World/Touch"
                 way = float2(cos(turn), sin(turn));
                 float2 over = float2(-way.y, way.x), middle = DIG_CENTRE + round((at.xz - DIG_CENTRE) / 0.125) * 0.125, q = p - middle;
                 q = abs(float2(dot(q, way), dot(q, over)));
-                float2 k = round(q / 0.125), edge = kind < 2 ? float2(0.4, 0.4) : float2(0.56, 0.34);
+                // Every edge lies midway between points of the sand's meshes, 12.5 cm apart and around the player 6 cm: on a point it would come out ragged.
+                float2 edge = kind < 2 ? float2(0.4, 0.4) : float2(0.56, 0.34);
+                bool2 tooth = abs(q - 0.25 * round(q / 0.25)) < 0.09;
                 float high = no, r = length(q);
-                if (kind == 0 && max(q.x, q.y) < 0.285) high = 0.3 + (max(k.x, k.y) > 1.5 && k.x != 1.0 && k.y != 1.0 ? 0.11 : 0.0);
-                if (kind == 1 && r < 0.27) high = 0.4 + 0.24 * saturate(1.0 - r / 0.2);
-                if (kind == 2 && q.x < 0.44 && q.y < 0.19) high = 0.28 + (k.y == 1.0 && frac(k.x * 0.5) < 0.25 ? 0.11 : 0.0);
-                if (kind == 3 && q.x > 0.19 && q.x < 0.44 && q.y < 0.19) high = 0.42 + (k.y == 1.0 ? 0.11 : 0.0);
+                if (kind == 0 && max(q.x, q.y) < 0.281) high = 0.3 + (max(q.x, q.y) > 0.16 && all(tooth) ? 0.11 : 0.0);
+                if (kind == 1 && r < 0.296) high = 0.4 + 0.24 * saturate(1.0 - r / 0.2);
+                if (kind == 2 && q.x < 0.466 && q.y < 0.216) high = 0.28 + (q.y > 0.094 && tooth.x ? 0.11 : 0.0);
+                if (kind == 3 && q.x > 0.156 && q.x < 0.466 && q.y < 0.216) high = 0.42 + (q.y > 0.094 ? 0.11 : 0.0);
                 if (high < 0.0) return no;
                 // Pressed on the sand? Measured beside it, at the lowest place: next to it may already stand another piece.
                 float ground = 99.0;
@@ -184,6 +189,16 @@ Shader "QuestWater/World/Touch"
                 float gap = at.y - ground;
                 return gap < 0.11 && gap > -0.35 ? at.y + high : no;
             }
+            // 0 while a pail or the shovel pours over a mould that stands with its opening up: then all of it stays in there (the graph "Fills with sand").
+            float Open(float4 from)
+            {
+                #define MOULD(i) if (_QWMould##i##U > 0.7 && from.y > _QWMould##i##Y - 0.05 && distance(from.xz, float2(_QWMould##i##X, _QWMould##i##Z)) < 0.5) return 0.0;
+                MOULD(0) MOULD(1) MOULD(2) MOULD(3)
+                #undef MOULD
+                return 1.0;
+            }
+            // Sand poured beside something packed leaves it alone; only right on top it buries it.
+            float Lands(float firm, float off) { return firm > PACKED ? smoothstep(0.6, 0.3, off) : 1.0; }
             // Metres of sand the blade takes at p in this frame. A full shovel takes no more.
             float Scoop(float2 p, float added, float4 t, float litres, float dt)
             {
@@ -238,15 +253,23 @@ Shader "QuestWater/World/Touch"
                 float firm = C.y;
 
                 float wet = tex2Dlod(_QWWet, float4(p / 72.0 + 0.5, 0, 0)).y;
+                if (firm > 1.0)
+                {
+                    // Water that runs round its foot gets into it as well.
+                    const float o = 0.22 / 72.0;
+                    float2 w = p / 72.0 + 0.5;
+                    wet = max(wet, max(max(tex2Dlod(_QWWet, float4(w + float2(o, 0), 0, 0)).y, tex2Dlod(_QWWet, float4(w - float2(o, 0), 0, 0)).y),
+                                       max(tex2Dlod(_QWWet, float4(w + float2(0, o), 0, 0)).y, tex2Dlod(_QWWet, float4(w - float2(0, o), 0, 0)).y)));
+                }
                 bool washed = wet > 0.995;
                 if (washed) firm = lerp(firm, 0.35, 1.0 - exp(-1.5 * dt));
                 else if (firm < 1.0) firm = lerp(firm, wet, 1.0 - exp(-2.0 * dt));
 
-                // The sea levels it in a minute or so, the wind in a quarter of an hour. Seldom and in
+                // The sea levels it in a minute or so, the wind in a quarter of an hour; not what is packed. Seldom and in
                 // bites of 2 %: smaller steps get lost at 16 bits, or grow to many times their size, as the device rounds.
                 float chance = sqrt(50.0 * dt / (washed ? 45.0 : 900.0)); // two throws: one is too coarse for so rare a thing
                 float3 dice = float3(floor(uv / e), frac(_Time.y) * 977.0);
-                if (Hash(dice) < chance && Hash(dice.yxz + 37.7) < chance) added *= 0.98;
+                if ((washed || firm < PACKED) && Hash(dice) < chance && Hash(dice.yxz + 37.7) < chance) added *= 0.98;
 
                 uint near = UnpackNear(tex2Dlod(_Tiles, float4(p / 72.0 + 0.5, 0, 0)));
                 if (near != 0)
@@ -281,6 +304,12 @@ Shader "QuestWater/World/Touch"
                                 added += (floor_ - top) * (1.0 - exp(-(high < 1.0 ? 4.0 : 60.0) * dt)) * inside;
                                 firm = max(firm, 0.6);
                             }
+                            // Who walks right through something built treads it down. Not who leans over it at work.
+                            if (d < 0.25 && added - around > 0.04 && speed > 0.8 && t.y - ground > 1.1 && high < 2.3)
+                            {
+                                added -= (added - max(around, 0.0)) * (1.0 - exp(-6.0 * dt)) * inside;
+                                firm = lerp(firm, min(firm, 0.5), 1.0 - exp(-12.0 * dt));
+                            }
                         }
                         else if (k == JET)
                         {
@@ -308,7 +337,7 @@ Shader "QuestWater/World/Touch"
                             {
                                 // The same litres spread over a small round patch; they run down into a heap.
                                 const float r = 0.19;
-                                float pour = exp(-d * d / (r * r)) * inside;
+                                float pour = exp(-d * d / (r * r)) * inside * Open(t) * Lands(firm, d / r);
                                 added += held.x * 0.001 * (held.x * exp(-5.0 * dt) < 0.05 ? 1.0 : 1.0 - exp(-5.0 * dt)) * pour / (3.14159 * r * r);
                                 firm = lerp(firm, min(firm, 0.5), saturate(4.0 * dt * pour));
                             }
@@ -325,7 +354,7 @@ Shader "QuestWater/World/Touch"
                             float over = t.y - top;
                             if (t.w < 0.2 && over > 0.2 && over < 2.5)
                             {
-                                float pour = exp(-d * d / (SAND_POUR * SAND_POUR)) * inside;
+                                float pour = exp(-d * d / (SAND_POUR * SAND_POUR)) * inside * Open(t) * Lands(firm, d / SAND_POUR);
                                 added += 1.5 * dt * pour;
                                 firm = lerp(firm, min(firm, 0.5), saturate(4.0 * dt * pour));
                             }

@@ -24,7 +24,7 @@ Shader "QuestWater/World/Rock"
             TEXTURE2D(_Relief); SAMPLER(sampler_Relief);
             TEXTURE2D_FLOAT(_Stones);
             struct Attributes { float3 pos : POSITION; float3 n : NORMAL; float2 which : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct Varyings { float4 cs : SV_POSITION; float3 ws : TEXCOORD0; half3 n : TEXCOORD1; float3 os : TEXCOORD2; nointerpolation float which : TEXCOORD3; half2 water : TEXCOORD4; UNITY_VERTEX_OUTPUT_STEREO };
+            struct Varyings { float4 cs : SV_POSITION; float3 ws : TEXCOORD0; half3 n : TEXCOORD1; float3 os : TEXCOORD2; nointerpolation float which : TEXCOORD3; half2 water : TEXCOORD4; half under : TEXCOORD5; UNITY_VERTEX_OUTPUT_STEREO };
 
             Varyings Vert(Attributes v)
             {
@@ -35,6 +35,7 @@ Shader "QuestWater/World/Rock"
                 o.n = half3(v.n);
                 o.os = v.pos;
                 o.which = v.which.x;
+                o.under = UnderWater() > 0.0 ? 1.0h : 0.0h;
                 o.cs = TransformWorldToHClip(o.ws);
                 // Read here, not for every pixel: the wet line is smooth.
                 float2 way = TransformObjectToWorldDir(v.pos).xz;
@@ -83,6 +84,8 @@ Shader "QuestWater/World/Rock"
                 // Foam clings where the water stands.
                 half line_ = (1.0h - smoothstep(0.0h, 0.035h, abs(y - i.water.y - 0.01h))) * smoothstep(0.45h, 0.8h, p.x);
                 col = lerp(col, SKY_AMBIENT * 1.2h + SUN_COLOR * 0.18h, 0.45h * line_);
+                UNITY_BRANCH
+                if (i.under > 0.5h) col = UnderFog(col, i.ws - GetCameraPositionWS());
                 return half4(Tone(col), 1.0h);
             }
             ENDHLSL

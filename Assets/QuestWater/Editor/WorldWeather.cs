@@ -12,8 +12,8 @@ namespace QuestWater.EditorTools
     {
         const string Forecast = "_QWSetWeather";
 
-        static ValueOutput Storm(FlowGraph g, float x, float y) => Do(g, typeof(Mathf), "Max", x + 500, y,
-            Sum(g, Do(g, typeof(Mathf), "Abs", x + 300, y, Sum(g, Global(g, Forecast, x, y), 1, -3, x + 150, y)), -1, 1, x + 400, y), 0f);
+        // 0 to 1, told by the weather's row of the sea board while one weather fades into another.
+        static ValueOutput Storm(FlowGraph g, float x, float y) => Global(g, "_QWStorm", x + 500, y);
 
         static void Weather()
         {
@@ -61,7 +61,7 @@ namespace QuestWater.EditorTools
             var thunder = Place("Thunder", Vector3.zero, sky.transform);
             Sound(thunder, "Thunder", 0.9f, 0, 0, false, false);
             Run(thunder, LightningGraph());
-            var gulls = LoudIn("Gulls", g => Times(g, Do(g, typeof(Mathf), "Min", -450, 300, Do(g, typeof(Mathf), "InverseLerp", -600, 300, 2.8f, 2.2f, Global(g, Forecast, -900, 300)), Sum(g, Global(g, "_QWNight", -900, 450), -1, 1, -600, 450)), null, 0.5f, -300, 300));
+            var gulls = LoudIn("Gulls", g => Times(g, Do(g, typeof(Mathf), "Min", -450, 300, Do(g, typeof(Mathf), "InverseLerp", -600, 300, 0.8f, 0.2f, Plus(g, Storm(g, -1400, 300), Global(g, "_QWDark", -900, 400), -750, 300)), Sum(g, Global(g, "_QWNight", -900, 450), -1, 1, -600, 450)), null, 0.5f, -300, 300));
             for (int i = 1; i <= 3; i++) Run(GameObject.Find("Sounds").transform.Find("Gull " + i).gameObject, gulls);
         }
 
@@ -82,16 +82,17 @@ namespace QuestWater.EditorTools
             var s = new Steps(g, Often(g, "next light", 0.12f, -1500, 600), 0);
             void Shine(Type type, string member, Color[] of)
             {
-                object mix = of[0];
-                for (int k = 1; k < of.Length; k++)
+                object Mix(string weather, float y)
                 {
-                    var part = Sum(g, Global(g, Forecast, s.x - 300, 700 + 200 * k), 1, 1 - k, s.x - 100, 700 + 200 * k);
-                    if (k == of.Length - 1) part = Do(g, typeof(Mathf), "Max", s.x, 700 + 200 * k, part, Global(g, "_QWNight", s.x - 300, 800 + 200 * k));
-                    mix = Do(g, typeof(Color), "Lerp", s.x + 100, 700 + 200 * k, mix, of[k], part);
+                    object mixed = of[0];
+                    for (int k = 1; k < of.Length; k++)
+                        mixed = Do(g, typeof(Color), "Lerp", s.x + 100, y + 200 * k, mixed, of[k], Sum(g, Global(g, weather, s.x - 300, y + 200 * k), 1, 1 - k, s.x - 100, y + 200 * k));
+                    return mixed;
                 }
+                var mix = Do(g, typeof(Color), "Lerp", s.x + 300, 700, Do(g, typeof(Color), "Lerp", s.x + 200, 700, Mix(Forecast, 700), Mix("_QWWeatherWas", 2000), Global(g, "_QWWeatherOld", s.x, 3300)), of[^1], Global(g, "_QWNight", s.x, 3400));
                 s.x += 400;
                 var set = Add(g, new SetMember(new Member(type, member)), s.x, 600);
-                ((ValueOutput)mix).ConnectToValid(set.input);
+                mix.ConnectToValid(set.input);
                 s.Next(set.assign, set.assigned);
                 s.x += 400;
             }
@@ -179,8 +180,10 @@ namespace QuestWater.EditorTools
 
             var corners = Enumerable.Range(0, 4).Select(i => new GameObject("Plants " + i).transform).ToArray();
             int made = 0;
+            var kit = GameObject.Find("Sea board").transform.TransformPoint(new Vector3(2.2f, 0, -0.2f));
             void Put1(string name, Mesh mesh, Material look, float x, float z, float size, float tilt, float sink)
             {
+                if (new Vector2(x - kit.x, z - kit.z).magnitude < 1.35f) return; // the sand moulds stand there
                 var corner = corners[(x > 0 ? 1 : 0) + (z > 8 ? 2 : 0)];
                 var o = Draw(corner, $"{name} {made++}", mesh, look);
                 o.SetPositionAndRotation(OnSand(sand, x, z) + Vector3.down * sink, Quaternion.Euler(Any(-tilt, tilt), Any(0, 360), Any(-tilt, tilt)));

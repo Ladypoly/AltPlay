@@ -23,7 +23,7 @@ Shader "QuestWater/World/Gulls"
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 float n = floor(v.pos.z / 10.0 + 0.5), t = fmod(_Time.y, 3769.911184); // whole turns of all below
-                float size = (1.0 - smoothstep(2.3, 2.9, _QWSetWeather)) * (1.0 - _QWNight); // gone in storm and at night
+                float size = (1.0 - smoothstep(0.3, 0.9, saturate(STORM + WeatherNear(4.0)))) * (1.0 - _QWNight); // gone in storm and at night
                 float r = 13.0 + 5.0 * n, pace = (n - 2.0 * floor(n / 2.0)) < 0.5 ? 0.15 : -0.12, a = pace * t + n * 1.9;
                 float3 middle = float3(2.0 + 3.0 * sin(n * 2.0), 11.0 + 1.7 * n + 1.2 * sin(0.2 * t + n), -5.0 + 4.0 * cos(n * 3.0));
                 float3 ahead = float3(-sin(a), 0, cos(a)) * sign(pace), out_ = float3(cos(a), 0, sin(a)) * sign(pace);

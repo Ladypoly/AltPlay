@@ -34,4 +34,5 @@ half3 Haze(half3 c, float3 fromEye, half amount)
     half3 d = half3(normalize(fromEye));
     return lerp(c, SkyColor(half3(d.x, 0.02h, d.z)), amount);
 }
+#include "World/Under.hlsl"
 #endif

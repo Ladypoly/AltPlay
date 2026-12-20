@@ -173,6 +173,9 @@ void SwellNow()
             Wire(water, ("_Orb", orb), ("_Touch", touch), ("_Tiles", tiles), ("_Dig", dig), ("_Bed", bed));
             Wire(foamMap, ("_Orb", orb), ("_Touch", touch), ("_Tiles", tiles), ("_Dig", dig), ("_Bed", bed), ("_State", water));
             Wire(surface, ("_Dig", dig), ("_Bed", bed), ("_State", water));
+            // A texel for each point of the far sea's mesh, see BuildScene; in the last row how high the water stands at this player's head.
+            var swell = Map("FarSwell", flowing, 4 * 64, 36 + 3, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Point, true, null, 6); // it keeps whether the player is under water
+            Wire(swell, ("_State", water));
             var stones = Map("Stones", flowing, 64, Stones.Length, GraphicsFormat.R32G32_SFloat, FilterMode.Point, true, null, 4);
             Wire(stones, ("_State", water));
             var drops = Map("Drops", flowing, DropCount, 2, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Point, true, null, 5);
@@ -267,6 +270,7 @@ void SwellNow()
                 m.SetTexture("_QWFoam", foam);
                 m.SetTexture("_QWSand", sand);
                 m.SetTexture("_QWDig", dig);
+                m.SetTexture("_QWFar", AssetDatabase.LoadAssetAtPath<Texture>(Folder + "/FarSwell.asset"));
                 EditorUtility.SetDirty(m);
             }
             var rock = MaterialAt("WorldRock", "QuestWater/World/Rock");

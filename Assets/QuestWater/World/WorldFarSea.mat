@@ -36,6 +36,10 @@ Material:
         m_Texture: {fileID: 8600000, guid: 9a39dfa43e4437140956fa133142cb76, type: 2}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _QWFar:
+        m_Texture: {fileID: 8600000, guid: 39bfd9da4e7abd94d8486ea0cca92b65, type: 2}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _QWFoam:
         m_Texture: {fileID: 8600000, guid: ccf47b3d3e2350a46a6c043d562fdc08, type: 2}
         m_Scale: {x: 1, y: 1}

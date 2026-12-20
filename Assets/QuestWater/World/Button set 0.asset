@@ -1,0 +1,19 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 95e66c6366d904e98bc83428217d4fd7, type: 3}
+  m_Name: Button set 0
+  m_EditorClassIdentifier: Unity.VisualScripting.Flow::Unity.VisualScripting.ScriptGraphAsset
+  _data:
+    _json: '{"graph":{"variables":{"Kind":"Flow","collection":{"$content":[],"$version":"A"},"$version":"A"},"controlInputDefinitions":[],"controlOutputDefinitions":[],"valueInputDefinitions":[],"valueOutputDefinitions":[],"title":"Button:
+      set 0","summary":"A click tells the row.","pan":{"x":0.0,"y":0.0},"zoom":1.0,"elements":[{"coroutine":false,"defaultValues":{"banterPlayerEvents":null},"position":{"x":-600.0,"y":0.0},"guid":"3d9c83a3-195a-4af8-b5c7-5368dac76482","$version":"A","$type":"BS.VisualScripting.OnClick","$id":"9"},{"member":{"name":"parent","parameterTypes":null,"targetType":"UnityEngine.Transform","targetTypeName":"UnityEngine.Transform","$version":"A"},"defaultValues":{"target":null},"position":{"x":-600.0,"y":200.0},"guid":"8422d1c2-e5d2-4ee0-a9a7-d68ac858298e","$version":"A","$type":"Unity.VisualScripting.GetMember","$id":"11"},{"member":{"name":"gameObject","parameterTypes":null,"targetType":"UnityEngine.Transform","targetTypeName":"UnityEngine.Transform","$version":"A"},"defaultValues":{"target":null},"position":{"x":-340.0,"y":200.0},"guid":"2838b1e8-c5bc-45ac-9ded-31834162ed60","$version":"A","$type":"Unity.VisualScripting.GetMember","$id":"14"},{"argumentCount":0,"defaultValues":{"name":{"$content":"set
+      0","$type":"System.String"},"target":null},"position":{"x":0.0,"y":0.0},"guid":"6114d991-bd3d-4423-8597-5059be62c962","$version":"A","$type":"Unity.VisualScripting.TriggerCustomEvent","$id":"17"},{"sourceUnit":{"$ref":"9"},"sourceKey":"trigger","destinationUnit":{"$ref":"17"},"destinationKey":"enter","guid":"24bb9acd-1aad-4b45-bd45-3b29155b926d","$type":"Unity.VisualScripting.ControlConnection"},{"sourceUnit":{"$ref":"11"},"sourceKey":"value","destinationUnit":{"$ref":"14"},"destinationKey":"target","guid":"a7c3245b-f419-44b2-bbbf-bd87ba00bda6","$type":"Unity.VisualScripting.ValueConnection"},{"sourceUnit":{"$ref":"14"},"sourceKey":"value","destinationUnit":{"$ref":"17"},"destinationKey":"target","guid":"b46e2022-3782-4355-8ed8-5f5ae2b06c34","$type":"Unity.VisualScripting.ValueConnection"}],"$version":"A"}}'
+    _objectReferences: []

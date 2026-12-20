@@ -1,7 +1,9 @@
 using System;
+using System.Linq;
 using BS;
 using BS.VisualScripting;
 using Unity.VisualScripting;
+using UnityEditor;
 using UnityEngine;
 
 namespace QuestWater.EditorTools
@@ -14,7 +16,8 @@ namespace QuestWater.EditorTools
     {
         static readonly Vector3 Stance = new(0, 0.045f, -0.3f); // on the board
         const float SurfTick = 0.033f;
-        const float SurfPull = 4; // times steeper than the water is: else only the highest waves would carry anyone
+        const float NoseLifts = 3.2f; // degrees for each metre a second
+        const float SurfPull = 7; // times steeper than the water is: else only the highest waves would carry anyone
 
         // Sideways on the painted feet, knees bent, arms out; the view is ahead.
         static readonly SeatPose Surfer = new()
@@ -67,15 +70,50 @@ namespace QuestWater.EditorTools
             kept.Set("next surf", 0f);
             foreach (string name in new[] { "ahead", "aside", "pull", "turn", "steer x", "steer y" }) kept.Set(name, 0f);
 
-            // Only what is seen leans: the board a surfer is held by stays level, for the stomach's sake.
+
+            // At speed: a ribbon of foam behind it, spray off its rails, and the rush of the water.
+            var foam = MaterialAt("Board wake", "QuestWater/World/Wake");
+            var spray = MaterialAt("Board spray", "QuestWater/World/Spray");
+            foreach (var m in new[] { foam, spray }) { m.SetTexture("_QWSurf", AssetDatabase.LoadAssetAtPath<Texture>(Folder + "/Surface.asset")); EditorUtility.SetDirty(m); }
+            const int drops = 176;
+            var corners = new[] { new Vector3(0, -1), new Vector3(-1, 0), new Vector3(0, 1), new Vector3(1, 0) };
+            Draw(board, "Spray", Put(new Mesh
+            {
+                vertices = Enumerable.Range(0, drops).SelectMany(i => corners.Select(c => c + Vector3.forward * i)).ToArray(),
+                triangles = Enumerable.Range(0, drops).SelectMany(i => new[] { 0, 1, 2, 0, 2, 3 }.Select(c => 4 * i + c)).ToArray(),
+                bounds = new Bounds(new Vector3(0, 1, -3), new Vector3(8, 4, 10)),
+            }, $"{Folder}/Meshes/Board spray.asset"), spray);
+            var behind = new GameObject("Wake").AddComponent<TrailRenderer>();
+            behind.transform.SetParent(board, false);
+            behind.transform.SetLocalPositionAndRotation(new Vector3(0, 0, -0.7f), Quaternion.Euler(90, 0, 0));
+            behind.sharedMaterial = foam;
+            behind.alignment = LineAlignment.TransformZ;
+            behind.time = 3;
+            behind.minVertexDistance = 0.5f;
+            behind.widthCurve = new AnimationCurve(new Keyframe(0, 0.4f), new Keyframe(0.3f, 1.1f), new Keyframe(1, 2.2f));
+            behind.colorGradient = new Gradient { alphaKeys = new[] { new GradientAlphaKey(1, 0), new GradientAlphaKey(0.75f, 0.35f), new GradientAlphaKey(0, 1) }, colorKeys = new[] { new GradientColorKey(Color.white, 0) } };
+            behind.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            behind.receiveShadows = false;
+            behind.emitting = false;
+            var rush = Sound(behind.gameObject, "Jet", 0, 2, 22, true, true, true);
+            rush.pitch = 0.62f;
+
+            // Only what is seen leans: the board a surfer is held by stays level, for the stomach's sake. Who sits in front leans along, as the
+            // nose would come up through them; the seat keeps their view level.
             var look = board.Find("Look").gameObject;
+            board.Find("Ride").SetParent(look.transform, true);
             Run(look, LeanGraph());
             var leans = look.GetComponent<Variables>().declarations;
             leans.Set("next lean", 0f);
             leans.Set("nose", 0f);
             leans.Set("side", 0f);
+            leans.Set("pace", 0f);
+            leans.Set("then", 0f);
+            leans.Set("was", look.transform.position);
             leans.Set("board", board);
             leans.Set("body", board.GetComponent<Rigidbody>());
+            leans.Set("wake", behind);
+            leans.Set("rush", rush);
         }
 
         /// <summary>Two soles across the board, flat, as a surfer stands. The paint's alpha says how much it shines.</summary>
@@ -288,6 +326,9 @@ namespace QuestWater.EditorTools
 
             var says = Tell("_QWRides", Of(g, typeof(Time), "time", s.x - 200, 250), s.x, 0); // the waves push the board, not the surfer as well
             s.Next(says.enter, says.exit);
+            var sails = SaysAfloat(g, s.x, 0);
+            s.Next(sails.enter, sails.exit);
+            s.x += 1200;
             // A guest who sat down took the board over: the surfer takes it back.
             var theirs = AskWhether(g, Of(g, body, "isKinematic", s.x - 200, 200), s.x, 0);
             theirs.ifTrue.ConnectToValid(Add(g, new InvokeMember(new Member(typeof(BSSyncedObject), "_TakeOwnership", Type.EmptyTypes)), s.x + 300, -300).enter);
@@ -330,18 +371,18 @@ namespace QuestWater.EditorTools
             var glides = Keep(g, "bite", Plain(g, 1, s.x - 200, 200), s.x, 0);
             s.Next(glides.assign, glides.assigned);
 
-            // Down the face of the wave. Far out it is led back, before the tentacle wakes.
+            // Down the face of the wave, where waves break. Further out nothing pulls at it: there it goes where it is steered.
             s.x += 3400;
-            var falls = Do(g, typeof(Mathf), "Clamp", s.x - 300, 300, Times(g, Slope(g, Place("z", s.x - 3500, 300), s.x - 3200, 300), null, -9.8f * SurfPull, s.x - 400, 300), -4f, 7f);
-            var back = Times(g, Do(g, typeof(Mathf), "InverseLerp", s.x - 400, 1500, -15.5f, -18f, Place("z", s.x - 700, 1500)), null, 4, s.x - 250, 1500);
-            Hold("pull", Plus(g, falls, back, s.x - 150, 300));
+            var falls = Do(g, typeof(Mathf), "Clamp", s.x - 300, 300, Times(g, Slope(g, Place("z", s.x - 3500, 300), s.x - 3200, 300), null, -9.8f * SurfPull, s.x - 400, 300), -3f, 12f);
+            Hold("pull", Times(g, falls, InSurf(g, Place("x", s.x - 2300, 1500), Place("z", s.x - 2300, 1800), 2, s.x - 2000, 1500), 1, s.x - 150, 300));
+            // On sand, where it bites three times as hard, only half as fast.
             // Paddled ahead, or braked and backwards; a wave may be faster than that. The fin holds it against going sideways.
             s.x += 900;
-            ValueOutput Drive(float way, string bound, float most, float y) => Times(g, Do(g, typeof(Mathf), "Max", s.x - 900, y, Times(g, KeptAs(g, "steer y", s.x - 1300, y), null, way, s.x - 1050, y), 0f),
-                Do(g, typeof(Mathf), bound, s.x - 900, y + 150, Sum(g, KeptAs(g, "ahead", s.x - 1300, y + 150), -1.2f, 1.2f * most, s.x - 1050, y + 150), 0f), 1, s.x - 700, y);
-            var paddles = Times(g, Plus(g, Drive(1, "Max", 4.5f, 600), Drive(-1, "Min", -2, 900), s.x - 550, 600), KeptAs(g, "bite", s.x - 700, 1100), 1, s.x - 450, 600);
+            ValueOutput Drive(float way, string bound, float most, float slower, float y) => Times(g, Do(g, typeof(Mathf), "Max", s.x - 900, y, Times(g, KeptAs(g, "steer y", s.x - 1300, y), null, way, s.x - 1050, y), 0f),
+                Do(g, typeof(Mathf), bound, s.x - 900, y + 150, Less(g, Sum(g, KeptAs(g, "ahead", s.x - 1300, y + 150), -1.2f, 1.2f * (most + slower), s.x - 1150, y + 150), Times(g, KeptAs(g, "bite", s.x - 1300, y + 220), null, 1.2f * slower, s.x - 1150, y + 220), s.x - 1050, y + 150), 0f), 1, s.x - 700, y);
+            var paddles = Times(g, Plus(g, Drive(1, "Max", 8.5f, 2, 600), Drive(-1, "Min", -2, 0, 900), s.x - 550, 600), KeptAs(g, "bite", s.x - 700, 1100), 1, s.x - 450, 600);
             var down = Times(g, KeptAs(g, "pull", s.x - 800, 300), Way("forward", "z", s.x - 900, 400), 1, s.x - 600, 300);
-            var gains = Times(g, Plus(g, Plus(g, down, paddles, s.x - 400, 300), Times(g, KeptAs(g, "ahead", s.x - 800, 800), null, -0.3f, s.x - 600, 800), s.x - 250, 300), null, SurfTick, s.x - 100, 300);
+            var gains = Times(g, Plus(g, Plus(g, down, paddles, s.x - 400, 300), Times(g, KeptAs(g, "ahead", s.x - 800, 800), null, -0.2f, s.x - 600, 800), s.x - 250, 300), null, SurfTick, s.x - 100, 300);
             var slips = Times(g, KeptAs(g, "aside", s.x - 800, 1000), null, -4.5f * SurfTick, s.x - 600, 1000);
             s.x += 800;
             var push = Triple(g, s.x, 0);
@@ -354,6 +395,78 @@ namespace QuestWater.EditorTools
             var go = Call(g, body, "AddForce", s.x, 0, null, push.result, ForceMode.VelocityChange);
             s.Next(go.enter, go.exit);
             return SaveGraph("Surfing", g);
+        }
+
+        /// <summary>Says that this player rides this now, and whether it is under way: the tentacle leaves them alone, and the shark while they move.</summary>
+        static (ControlInput enter, ControlOutput exit) SaysAfloat(FlowGraph g, float x, float y)
+        {
+            InvokeMember Says(string name, float at)
+            {
+                var says = SetGlobal(g, "SetGlobalFloat", typeof(float), at, y);
+                Give(says, 0, name);
+                Of(g, typeof(Time), "time", at - 200, y + 200).ConnectToValid(says.inputParameters[1]);
+                return says;
+            }
+            var rides = Says("_QWAfloat", x);
+            var moves = Says("_QWUnderWay", x + 800);
+            var fast = Ask(g, Do(g, typeof(Vector3), "Magnitude", x + 300, y + 300, Do(g, typeof(Vector3), "ProjectOnPlane", x + 200, y + 300, Of(g, typeof(Rigidbody), "linearVelocity", x, y + 300), Vector3.up)), true, 1.5f, x + 500, y);
+            rides.exit.ConnectToValid(fast.enter);
+            fast.ifTrue.ConnectToValid(moves.enter);
+            var join = Add(g, new Sequence { outputCount = 1 }, x + 1100, y);
+            moves.exit.ConnectToValid(join.enter);
+            fast.ifFalse.ConnectToValid(join.enter);
+            return (rides.enter, join.multiOutputs[0]);
+        }
+
+        /// <summary>Seconds since this player last rode the board or a ring; or, by "_QWUnderWay", since it last moved faster than it drifts.</summary>
+        static ValueOutput Afloat(FlowGraph g, float x, float y, string what = "_QWAfloat") =>
+            Do(g, typeof(Mathf), "Abs", x, y, Less(g, Of(g, typeof(Time), "time", x - 400, y), Global(g, what, x - 400, y + 100), x - 200, y));
+
+        /// <summary>1 while this player rides something, else 0.</summary>
+        static ValueOutput Riding(FlowGraph g, float x, float y) => Do(g, typeof(Mathf), "InverseLerp", x, y, 0.6f, 0.5f, Afloat(g, x - 200, y));
+
+        /// <summary>
+        /// The open sea under the board, where the solver's water ends: how much of that there is here (0 to 1), how high the water stands
+        /// and how steep it is along the way of the swell. The main wave and its first overtone, as SeaAt() in Swell.hlsl draws them.
+        /// </summary>
+        static ScriptGraphAsset SwellGraph(bool board)
+        {
+            string title = board ? "Open sea under the board" : "Open sea under a float";
+            var g = new FlowGraph { title = title, summary = "How high and how steep the swell is under what one rides." };
+            ValueOutput At(string axis, float x, float y) => Of(g, typeof(Vector3), axis, x + 150, y, Of(g, typeof(Transform), "position", x, y));
+            ValueOutput M(string name, float x, float y, params object[] with) => Do(g, typeof(Mathf), name, x, y, with);
+            ValueOutput Part(ValueOutput a, float over, ValueOutput b, float x, float y) { var d = Add(g, new ScalarDivide(), x, y); a.ConnectToValid(d.dividend); b.ConnectToValid(d.divisor); return d.quotient; }
+            void Tell(Steps s, string name, ValueOutput value)
+            {
+                var set = SetGlobal(g, "SetGlobalFloat", typeof(float), s.x, 0);
+                Give(set, 0, name);
+                value.ConnectToValid(set.inputParameters[1]);
+                if (board) s.Next(set.enter, set.exit);
+                var keep = Keep(g, name, value, s.x += 300, 0);
+                s.Next(keep.assign, keep.assigned);
+                s.x += 400;
+            }
+            var s = new Steps(g, Often(g, "next swell", SurfTick, -1500, 0), 0);
+            ValueOutput Out(float y) => M("Max", -300, y, M("Abs", -450, y, At("x", -800, y)), M("Abs", -450, y + 100, At("z", -800, y + 100)));
+            Tell(s, "_QWSwellOpen", M("InverseLerp", 0, 300, 28f, 34f, Out(300)));
+            var far = Ask(g, KeptAs(g, "_QWSwellOpen", s.x - 200, 200), true, 0.001f, s.x, 0);
+            s.Next(far.enter, far.ifTrue);
+            s.x += 3500;
+            // In the lee of the island there is less of it, and none is drawn where the far sea's points lie too far apart for waves.
+            var along = Plus(g, Times(g, At("x", 0, 900), null, SwellWay.x, 300, 900), Sum(g, At("z", 0, 1050), SwellWay.y, -SwellWay.x - 9.5f * SwellWay.y, 300, 1050), 450, 900);
+            var across = M("Abs", 600, 1200, Plus(g, Times(g, At("x", 0, 1200), null, -SwellWay.y, 300, 1200), Sum(g, At("z", 0, 1350), SwellWay.x, SwellWay.y - 9.5f * SwellWay.x, 300, 1350), 450, 1200));
+            var wide = Sum(g, M("Max", 600, 1500, along, 0f), 0.12f, 19, 750, 1500);
+            var shade = Times(g, Times(g, M("SmoothStep", 900, 900, 0f, 1f, M("InverseLerp", 750, 900, 2f, 16f, along)), Sum(g, M("SmoothStep", 1100, 1200, 0f, 1f, M("InverseLerp", 950, 1200, 0.55f, 1.25f, Part(across, 1, wide, 850, 1350))), -1, 1, 1250, 1200), 1, 1400, 900),
+                M("Exp", 1250, 1500, Times(g, M("Max", 1000, 1500, along, 0f), null, -1 / 120f, 1100, 1500)), 1, 1550, 900);
+            var away = M("Max", 500, 1800, Sum(g, Out(1800), 1, -36, 300, 1800), 0f);
+            var keeps = Times(g, M("Exp", 800, 1800, Times(g, away, null, -1 / 220f, 650, 1800)), Sum(g, M("SmoothStep", 900, 1950, 0f, 1f, M("InverseLerp", 750, 1950, 40f, 160f, away)), -1, 1, 1050, 1950), 1, 1200, 1800);
+            var high = Times(g, Times(g, High(g, 900, 2200), Sum(g, shade, -0.8f, 1, 1700, 900), 0.141f, 1850, 1800), keeps, 1, 2000, 1800);
+            var turn = Less(g, Global(g, "_QWWaveNow", 1500, 2500), Sum(g, Times(g, Plus(g, Times(g, At("x", 1000, 2600), null, SwellWay.x, 1300, 2600), Times(g, At("z", 1000, 2750), null, SwellWay.y, 1300, 2750), 1450, 2600), Global(g, "_QWSwellK", 1450, 2800), 1, 1600, 2600), 1, 0.17f, 1750, 2600), 1900, 2500);
+            ValueOutput Round(string what, float y) => M(what, 2200, y, Times(g, turn, null, 2 * Mathf.PI, 2050, y));
+            var top = Round("Cos", 2500);
+            Tell(s, "_QWSwellUnder", Plus(g, Times(g, high, Sum(g, Times(g, top, Sum(g, top, 0.48f, 1, 2350, 2600), 1, 2500, 2500), 1, -0.24f, 2650, 2500), 1, 2800, 2300), Times(g, Global(g, "_QWSetTide", 2600, 2800), null, 0.1f, 2750, 2800), 3000, 2300));
+            Tell(s, "_QWSwellSlope", Times(g, Times(g, high, Global(g, "_QWSwellK", 2600, 3000), 2 * Mathf.PI, 2800, 3000), Times(g, Round("Sin", 3100), Sum(g, top, 0.96f, 1, 2350, 3200), 1, 2600, 3100), 1, 3000, 3000));
+            return SaveGraph(title, g);
         }
 
         /// <summary>The board one sees lies on the slope of the water, and leans into its turns.</summary>
@@ -369,9 +482,25 @@ namespace QuestWater.EditorTools
             }
             ValueOutput Way(string side, string axis, float x, float y) => Of(g, typeof(Vector3), axis, x + 150, y, Of(g, typeof(Transform), side, x, y, Kept(g, "board", x - 200, y)));
             var steep = Slope(g, Way("position", "z", -900, 300), -600, 300);
-            Hold("nose", Times(g, Times(g, steep, Way("forward", "z", s.x - 700, 500), 1, s.x - 400, 400), null, -85, s.x - 250, 400));
+            // How steep it is along one of the board's sides, in the solver's waves or in those of the open sea.
+            ValueOutput Rises(string side, float x, float y) => Do(g, typeof(Mathf), "Lerp", x, y, Times(g, steep, Way(side, "z", x - 400, y + 100), 1, x - 150, y),
+                Times(g, Global(g, "_QWSwellSlope", x - 500, y + 250), Plus(g, Times(g, Way(side, "x", x - 800, y + 350), null, SwellWay.x, x - 500, y + 350), Times(g, Way(side, "z", x - 800, y + 450), null, SwellWay.y, x - 500, y + 450), x - 350, y + 350), 1, x - 150, y + 250),
+                Global(g, "_QWSwellOpen", x - 200, y + 400));
+            // The way made since the last look, as others see the board move and not its speed.
+            ValueOutput Now(float x, float y) => Of(g, typeof(Time), "time", x, y);
+            ValueOutput There(float x, float y) => Of(g, typeof(Transform), "position", x, y, Kept(g, "board", x - 200, y));
+            var pace = Add(g, new ScalarDivide(), s.x - 300, 700);
+            Do(g, typeof(Vector3), "Dot", s.x - 450, 700, Of(g, typeof(Transform), "forward", s.x - 700, 700, Kept(g, "board", s.x - 900, 700)), Do(g, typeof(Vector3), "op_Subtraction", s.x - 600, 850, There(s.x - 800, 850), Kept(g, "was", s.x - 800, 1000))).ConnectToValid(pace.dividend);
+            Do(g, typeof(Mathf), "Max", s.x - 450, 1100, Less(g, Now(s.x - 800, 1100), KeptAs(g, "then", s.x - 800, 1200), s.x - 600, 1100), 0.01f).ConnectToValid(pace.divisor);
+            Hold("pace", Do(g, typeof(Mathf), "Clamp", s.x - 200, 700, pace.quotient, -3f, 15f));
+            foreach (var (name, value) in new[] { ("was", There(s.x - 200, 300)), ("then", Now(s.x - 200, 500)) }) { var keep = Keep(g, name, value, s.x, 0); s.Next(keep.assign, keep.assigned); }
+            s.x += 900;
+            // Its nose rises with its speed, and dips little even on the steep face of a wave.
+            var lies = Times(g, Rises("forward", s.x - 400, 1400), null, -85, s.x - 250, 400);
+            Hold("nose", Less(g, Do(g, typeof(Mathf), "Min", s.x - 150, 400, lies, Times(g, lies, null, 0.25f, s.x - 200, 600)),
+                Do(g, typeof(Mathf), "Clamp", s.x - 150, 900, Sum(g, KeptAs(g, "pace", s.x - 500, 900), NoseLifts, -NoseLifts, s.x - 300, 900), 0f, 18f), s.x - 100, 500));
             var rolls = Of(g, typeof(Vector3), "y", s.x - 500, 800, Of(g, typeof(Rigidbody), "angularVelocity", s.x - 650, 800, Kept(g, "body", s.x - 850, 800)));
-            Hold("side", Plus(g, Times(g, Times(g, steep, Way("right", "z", s.x - 700, 500), 1, s.x - 400, 400), null, 85, s.x - 300, 400), Times(g, rolls, null, -14, s.x - 300, 800), s.x - 200, 400));
+            Hold("side", Plus(g, Times(g, Rises("right", s.x - 400, 1400), null, 85, s.x - 300, 400), Times(g, rolls, null, -14, s.x - 300, 800), s.x - 200, 400));
             var tilt = Triple(g, s.x, 0);
             KeptAs(g, "nose", s.x - 200, 300).ConnectToValid(tilt.inputParameters[0]);
             Give(tilt, 1, 0f);
@@ -380,6 +509,38 @@ namespace QuestWater.EditorTools
             var set = Add(g, new SetMember(new Member(typeof(Transform), "localEulerAngles")), s.x, 0);
             tilt.result.ConnectToValid(set.input);
             s.Next(set.assign, set.assigned);
+            // Round the surfer's feet, not round its middle.
+            var rise = Triple(g, s.x, 0);
+            Give(rise, 0, 0f);
+            Times(g, KeptAs(g, "nose", s.x - 300, 300), null, Stance.z * Mathf.Deg2Rad, s.x - 150, 300).ConnectToValid(rise.inputParameters[1]);
+            Give(rise, 2, 0f);
+            s.Next(rise.enter, rise.exit);
+            var moves = Add(g, new SetMember(new Member(typeof(Transform), "localPosition")), s.x, 0);
+            rise.result.ConnectToValid(moves.input);
+            s.Next(moves.assign, moves.assigned);
+            // What it leaves behind at speed, see SprayWorld.shader.
+            s.x += 400;
+            foreach (var (name, value) in new[] { ("_QWBoardPace", KeptAs(g, "pace", s.x - 200, 300)), ("_QWBoardTurn", Times(g, KeptAs(g, "side", s.x - 300, 500), null, -1 / 14f, s.x - 100, 500)) })
+            {
+                var tell = SetGlobal(g, "SetGlobalFloat", typeof(float), s.x, 0);
+                Give(tell, 0, name);
+                value.ConnectToValid(tell.inputParameters[1]);
+                s.Next(tell.enter, tell.exit);
+            }
+            var loud = Add(g, new SetMember(new Member(typeof(AudioSource), "volume")), s.x, 0);
+            Kept(g, "rush", s.x - 200, 200).ConnectToValid(loud.target);
+            Times(g, Do(g, typeof(Mathf), "InverseLerp", s.x - 250, 400, 2.5f, 9f, KeptAs(g, "pace", s.x - 400, 400)), null, 0.55f * Loud, s.x - 100, 400).ConnectToValid(loud.input);
+            s.Next(loud.assign, loud.assigned);
+            s.x += 300;
+            var fast = Ask(g, KeptAs(g, "pace", s.x - 200, 200), true, 2.2f, s.x, 0);
+            s.Next(fast.enter, fast.ifTrue);
+            foreach (bool on in new[] { true, false })
+            {
+                var lays = Add(g, new SetMember(new Member(typeof(TrailRenderer), "emitting")), s.x + 400, on ? 0 : 400);
+                Kept(g, "wake", s.x + 200, on ? 200 : 600).ConnectToValid(lays.target);
+                lays.valueInputs[lays.input.key].SetDefaultValue(on);
+                (on ? fast.ifTrue : fast.ifFalse).ConnectToValid(lays.assign);
+            }
             return SaveGraph("Board leans", g);
         }
     }

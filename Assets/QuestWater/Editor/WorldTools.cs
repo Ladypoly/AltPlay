@@ -39,6 +39,7 @@ namespace QuestWater.EditorTools
                     Draw(coarse, $"Beach coarse {i} {j}", Put(Grid2(Half(across[i]), Half(along[j])), $"{Folder}/Meshes/Beach coarse {i} {j}.asset"), material);
                 }
             coarse.gameObject.SetActive(false); // Details() in WorldSea.cs changes them over
+            Draw(root, "Fine patch", Put(FinePatch(), $"{Folder}/Meshes/Beach fine patch.asset"), material).gameObject.SetActive(false); // Details() as well
             // Its apron, see the vertex part of QuestBeach.hlsl: the same points as the rim, and a metre below them.
             var hangs = new List<Vector3>();
             var sides = new List<int>();
@@ -57,6 +58,40 @@ namespace QuestWater.EditorTools
             Draw(root, "Beach apron", Put(new Mesh { vertices = hangs.ToArray(), triangles = sides.ToArray(), bounds = new Bounds(Vector3.zero, new Vector3(2 * edge, 8, 2 * edge)) }, $"{Folder}/Meshes/Beach apron.asset"), material);
         }
 
+        /// <summary>
+        /// 6 m square with a point every 6 cm, twice as fine as the beach, which the shader lays around the player in place of the beach's own
+        /// points. Its rim has only the points that the beach has there. y = 1 tells the shader.
+        /// </summary>
+        static Mesh FinePatch()
+        {
+            const int quads = 96, n = quads + 1; // also PATCH_HALF in QuestBeach.hlsl
+            var vertices = new Vector3[n * n];
+            for (int i = 0; i < vertices.Length; i++) vertices[i] = new Vector3((i % n - quads / 2) * 0.0625f, 1, (i / n - quads / 2) * 0.0625f);
+            int At(int x, int z)
+            {
+                if (z is 0 or quads) x &= ~1;
+                if (x is 0 or quads) z &= ~1;
+                // The long side of the triangle that the beach keeps in two corners has no point in its middle either.
+                if (x == 1 && z == 1) (x, z) = (0, 2);
+                if (x == quads - 1 && z == quads - 1) (x, z) = (quads - 2, quads);
+                return z * n + x;
+            }
+            var indices = new List<int>();
+            void Add(int a, int b, int c) { if (a != b && b != c && a != c) indices.AddRange(new[] { a, b, c }); }
+            for (int z = 0; z < quads; z++)
+                for (int x = 0; x < quads; x++)
+                {
+                    // In two corners the beach keeps a triangle: it has no point inside the square to hide it by.
+                    int low = x + z, high = 2 * quads - 2 - x - z;
+                    if (low > 1 && high > 0) Add(At(x, z), At(x, z + 1), At(x + 1, z));
+                    if (low > 0 && high > 1) Add(At(x + 1, z), At(x, z + 1), At(x + 1, z + 1));
+                }
+            var mesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt16, vertices = vertices };
+            mesh.SetIndices(indices, MeshTopology.Triangles, 0, false);
+            mesh.bounds = new Bounds(new Vector3(DigCentre.x, 0, DigCentre.y), new Vector3(DigSide, 8, DigSide));
+            return mesh;
+        }
+
         static List<float[]> Blocks(float centre, float widestLow, float widestHigh)
         {
             const float half = WaterSim.Domain / 2, dig = DigSide / 2;
@@ -69,7 +104,7 @@ namespace QuestWater.EditorTools
             float[] Even(float from, float to)
             {
                 int n = Mathf.CeilToInt((to - from) / 0.125f);
-                return Enumerable.Range(0, n + 1).Select(i => Mathf.Lerp(from, to, (float)i / n)).ToArray();
+                return Enumerable.Range(0, n + 1).Select(i => from + i * 0.125f).ToArray(); // exact, see FinePatch
             }
             return new List<float[]>
             {
@@ -209,9 +244,9 @@ namespace QuestWater.EditorTools
         /// <summary>Once: lets the sand see which parts are wet. As a material texture it would close a circle of updates.</summary>
         static ScriptGraphAsset WetGraph(Texture foam, Texture water)
         {
-            var g = new FlowGraph { title = "Wet sand", summary = "Gives the sand the map of what the waves wet, and the water wand the water." };
+            var g = new FlowGraph { title = "Wet sand", summary = "Gives the sand the map of what the waves wet, the water wand the water, and the view how high it stands." };
             var last = Add(g, new Start(), -300, 0).trigger;
-            foreach (var (name, texture, x) in new[] { ("_QWWet", foam, 0f), ("_QWWater", water, 300f) })
+            foreach (var (name, texture, x) in new[] { ("_QWWet", foam, 0f), ("_QWWater", water, 300f), ("_QWView", AssetDatabase.LoadAssetAtPath<Texture>(Folder + "/FarSwell.asset"), 600f) })
             {
                 var map = Add(g, new Literal(typeof(Texture), texture), x - 300, 140);
                 var set = SetGlobal(g, "SetGlobalTexture", typeof(Texture), x, 0);
@@ -380,8 +415,8 @@ namespace QuestWater.EditorTools
                 kept.Set("hand", GameObject.Find(i % 2 == 0 ? "Left hand" : "Right hand").transform);
                 kept.Set("next claim", 0f);
             }
-            ToolBoard();
             SeaBoard();
+            ToolBoard();
             Tentacle();
             PalmsAndBar();
             BarRoof();

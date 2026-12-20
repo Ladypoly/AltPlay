@@ -26,6 +26,8 @@ namespace QuestWater.EditorTools
             ("QUALITY", "Quality", 2, 1, 100),
         };
 
+        static readonly string[] Skies = { "SUN", "SUNSET", "CLOUDS", "STORM", "NIGHT" };
+
         static void SeaBoard()
         {
             var board = Made("SeaSign", "Sea board", OnSand(ColliderBake.ReadSand(), -10.3f, 6.1f), -36);
@@ -40,13 +42,15 @@ namespace QuestWater.EditorTools
                 var (label, name, steps, start, rate) = Rows[i];
                 float y = 1.665f - 0.131f * i;
                 Label(board, $"<b>{label}</b>", new Vector3(-0.48f, y, -0.0135f), new Vector2(0.56f, 0.14f), 0.68f, Ink, TextAlignmentOptions.Left);
+                bool each = name == "Weather"; // a button for each, and a lamp on the one that is on
                 var meter = MaterialAt("Meter " + name, "QuestWater/World/Meter");
                 meter.SetFloat("_Row", i);
                 meter.SetFloat("_Steps", steps);
                 meter.SetFloat("_Start", start);
                 meter.SetFloat("_Wide", 0.62f / 0.08f);
+                meter.SetFloat("_Only", each ? 1 : 0);
                 EditorUtility.SetDirty(meter);
-                Part(board, PrimitiveType.Quad, new Vector3(0.27f, y, -0.0135f), new Vector3(0.62f, 0.08f, 1), meter).name = label;
+                if (!each) Part(board, PrimitiveType.Quad, new Vector3(0.27f, y, -0.0135f), new Vector3(0.62f, 0.08f, 1), meter).name = label;
 
                 // The order counts: RESET finds the rows by their number.
                 var row = new GameObject("Sets " + name);
@@ -57,10 +61,30 @@ namespace QuestWater.EditorTools
                 kept.Set("target", (float)start);
                 kept.Set("now", (float)start);
                 kept.Set("heard", false);
+                if (each)
+                {
+                    const float from = -0.135f, apart = 0.2025f;
+                    var corners = new[] { new Vector3(-1, -1), new Vector3(-1, 1), new Vector3(1, 1), new Vector3(1, -1) };
+                    Draw(board, label, Put(new Mesh
+                    {
+                        vertices = Enumerable.Range(0, Skies.Length).SelectMany(k => corners.Select(c => new Vector3(from + apart * k + 0.055f * c.x, y - 0.029f + 0.006f * c.y, -0.033f))).ToArray(),
+                        uv = Enumerable.Range(0, Skies.Length).SelectMany(k => corners.Select(c => new Vector2((k + 0.5f + 0.2f * c.x) / Skies.Length, 0.5f + 0.2f * c.y))).ToArray(),
+                        triangles = Enumerable.Range(0, Skies.Length).SelectMany(k => new[] { 0, 1, 2, 0, 2, 3 }.Select(c => 4 * k + c)).ToArray(),
+                    }, $"{Folder}/Meshes/Weather lamps.asset"), meter);
+                    for (int k = 0; k < Skies.Length; k++)
+                    {
+                        Button(row.transform, Skies[k], "Buttonreset", new Vector3(from + apart * k, y, 0), 0.3f, PressGraph("set " + k), hover);
+                        row.transform.GetChild(k).localScale = new Vector3(0.64f, 0.86f, 1);
+                        Label(board, $"<b>{Skies[k]}</b>", new Vector3(from + apart * k, y + 0.009f, -0.032f), new Vector2(0.18f, 0.07f), 0.31f, Ink, TextAlignmentOptions.Center);
+                    }
+                    kept.Set("was", (float)start);
+                    kept.Set("old", 0f);
+                    continue;
+                }
                 Button(row.transform, "-", "Buttonminus", new Vector3(-0.14f, y, 0), 0.13f, less, hover);
                 Button(row.transform, "+", "Buttonplus", new Vector3(0.68f, y, 0), 0.13f, more, hover);
                 foreach (Transform b in row.transform) b.localScale = new Vector3(0.88f, 0.86f, 1);
-                string[] modes = name == "Weather" ? new[] { "SUN", "SUNSET", "CLOUDS", "STORM", "NIGHT" } : name == "Quality" ? new[] { "FAST", "NORMAL", "FINE" } : null;
+                string[] modes = name == "Quality" ? new[] { "FAST", "NORMAL", "FINE" } : null;
                 if (modes == null) continue;
                 for (int k = 0; k < modes.Length; k++)
                     Label(board, $"<b>{modes[k]}</b>", new Vector3(0.27f + 0.62f * ((k + 0.5f) / modes.Length - 0.5f), y - 0.051f, -0.0135f), new Vector2(0.14f, 0.04f), 0.21f, Ink, TextAlignmentOptions.Center);
@@ -195,13 +219,15 @@ namespace QuestWater.EditorTools
         {
             var g = new FlowGraph { title = "Sea: " + name, summary = "One row of the sea board." };
             bool auto = name is "Waves" or "Tide" or "Weather";
-            foreach (var (what, end, y) in new[] { ("less", 0f, -1000f), ("more", (float)steps, -800f), ("reset", (float)start, -600f) })
+            var says = name == "Weather" ? Skies.Select((_, k) => ("set " + k, (float)k, -1000f - 200 * k)).Append(("reset", (float)start, -600f))
+                : new[] { ("less", 0f, -1000f), ("more", (float)steps, -800f), ("reset", (float)start, -600f) };
+            foreach (var (what, end, y) in says)
             {
                 var told = Add(g, new CustomEvent(), -600, y);
                 told.name.SetDefaultValue(what);
                 var next = Towards(g, Kept(g, "target", -600, y + 100), -300, y + 60);
                 Give(next, 1, end);
-                Give(next, 2, what == "reset" ? 100f : 1f);
+                Give(next, 2, what is "less" or "more" ? 1f : 100f);
                 var keep = Keep(g, "target", next.result, 0, y);
                 told.trigger.ConnectToValid(next.enter);
                 next.exit.ConnectToValid(keep.assign);
@@ -238,6 +264,7 @@ namespace QuestWater.EditorTools
             var now = Keep(g, "now", glide.result, -160, 0);
             if (!auto) update.trigger.ConnectToValid(glide.enter);
             glide.exit.ConnectToValid(now.assign);
+            if (name == "Weather") return Fades(g, glide, now);
             var off = Add(g, new ScalarSubtract(), 60, 200);
             Kept(g, "now", -160, 260).ConnectToValid(off.minuend);
             off.subtrahend.SetDefaultValue((float)start);
@@ -246,6 +273,51 @@ namespace QuestWater.EditorTools
             off.difference.ConnectToValid(set.inputParameters[1]);
             now.assigned.ConnectToValid(set.enter);
             return SaveGraph("Sea" + name, g);
+        }
+
+        /// <summary>
+        /// The rest of the weather's row. A weather far from the one there is comes at once, and the old one fades away: from sun to night
+        /// without a storm between. Tells the shaders and graphs which two there are, and how much of each.
+        /// </summary>
+        static ScriptGraphAsset Fades(FlowGraph g, InvokeMember glide, SetVariable now)
+        {
+            const float faster = 0.45f; // a second
+            // Where it goes, as worked out for the glide.
+            var goal = (ValueOutput)glide.inputParameters[1].connection.source;
+            var before = glide.enter.connections.Select(c => (ControlOutput)c.source).ToArray();
+            glide.enter.Disconnect();
+            var far = Ask(g, Times(g, Do(g, typeof(Mathf), "Abs", -500, 1500, Less(g, goal, KeptAs(g, "now", -900, 1600), -700, 1500)), Sum(g, KeptAs(g, "old", -900, 1800), -1000, 1, -600, 1800), 1, -350, 1500), true, 0.5f, -200, 1300);
+            foreach (var from in before) from.ConnectToValid(far.enter);
+            far.ifFalse.ConnectToValid(glide.enter);
+            var was = Keep(g, "was", KeptAs(g, "now", 0, 1500), 200, 1300);
+            far.ifTrue.ConnectToValid(was.assign);
+            var jump = Keep(g, "now", goal, 450, 1300);
+            was.assigned.ConnectToValid(jump.assign);
+            var old = Keep(g, "old", Plain(g, 1, 500, 1500), 700, 1300);
+            jump.assigned.ConnectToValid(old.assign);
+
+            var s = new Steps(g, now.assigned, 1000);
+            var less = Keep(g, "old", Do(g, typeof(Mathf), "MoveTowards", 800, 300, KeptAs(g, "old", 500, 300), 0f, Times(g, Of(g, typeof(Time), "deltaTime", 500, 450), null, faster, 650, 450)), s.x, 0);
+            old.assigned.ConnectToValid(less.assign);
+            s.Next(less.assign, less.assigned);
+            void Out(string what, ValueOutput value)
+            {
+                var set = SetGlobal(g, "SetGlobalFloat", typeof(float), s.x, 0);
+                Give(set, 0, what);
+                value.ConnectToValid(set.inputParameters[1]);
+                s.Next(set.enter, set.exit);
+                s.x += 300;
+            }
+            ValueOutput Near(string which, float mode, float y) => Do(g, typeof(Mathf), "Clamp01", s.x - 100, y, Sum(g, Do(g, typeof(Mathf), "Abs", s.x - 400, y, Sum(g, KeptAs(g, which, s.x - 700, y), 1, -mode, s.x - 550, y)), -1, 1, s.x - 250, y));
+            ValueOutput Both(float mode) => Do(g, typeof(Mathf), "Lerp", s.x, 400, Near("now", mode, 400), Near("was", mode, 600), KeptAs(g, "old", s.x - 200, 800));
+            Out("_QWSetWeather", KeptAs(g, "now", s.x - 200, 300));
+            Out("_QWWeatherWas", KeptAs(g, "was", s.x - 200, 300));
+            Out("_QWWeatherOld", KeptAs(g, "old", s.x - 200, 300));
+            s.x += 600;
+            Out("_QWStorm", Both(3));
+            s.x += 600;
+            Out("_QWDark", Both(4));
+            return SaveGraph("SeaWeather", g);
         }
 
         /// <summary>
@@ -265,6 +337,29 @@ namespace QuestWater.EditorTools
             kept.Set("coarser", Listed(new[] { beach.Find("Coarse").gameObject }));
             kept.Set("levels", Listed(UnityEngine.Object.FindObjectsByType<LODGroup>(FindObjectsInactive.Exclude, FindObjectsSortMode.None).Where(l => l.lodCount > 1)));
             Run(row, DetailGraph());
+            kept.Set("next patch", 0f);
+            kept.Set("patch", beach.Find("Fine patch").gameObject);
+            Run(row, PatchGraph());
+        }
+
+        /// <summary>The fine square of sand around this player, for the fine picture alone. Shown and told to the shader at once, or there would be a hole.</summary>
+        static ScriptGraphAsset PatchGraph()
+        {
+            var g = new FlowGraph { title = "Fine sand around me", summary = "Lays finer sand around this player when the picture is set to fine." };
+            var fine = Ask(g, Global(g, "_QWSetQuality", -600, 300), true, 0.5f, 0, 0);
+            Often(g, "next patch", 0.25f, -1500, 0).ConnectToValid(fine.enter);
+            void To(ControlOutput from, bool on, float y)
+            {
+                var show = Call(g, typeof(GameObject), "SetActive", 500, y, Kept(g, "patch", 300, y + 200), on);
+                from.ConnectToValid(show.enter);
+                var tell = SetGlobal(g, "SetGlobalFloat", typeof(float), 900, y);
+                Give(tell, 0, "_QWFinePatch");
+                Give(tell, 1, on ? 1f : 0f);
+                show.exit.ConnectToValid(tell.enter);
+            }
+            To(fine.ifTrue, true, -300);
+            To(fine.ifFalse, false, 300);
+            return SaveGraph("Fine sand around me", g);
         }
 
         static ScriptGraphAsset DetailGraph()

@@ -27,6 +27,8 @@ namespace QuestWater.EditorTools
         const float SlingMost = 9; // metres it can be pulled, and no further
         // Metres a second for each metre it is pulled. All the way, the beach's ends in the sea some 15 m before the palm island; those of the islands reach home.
         static (float slingOut, float slingUp) Power(int number) => number switch { 0 => (2.8f, 2.3f), 1 => (3.25f, 2.66f), _ => (3.5f, 2.9f) };
+        // Who walks into a pouch from the front stretches it by themselves, with their steps, and no further than this. Speeds for each metre.
+        const float InFront = 0.1f, LeanFrom = 0.2f, LeanMost = 2.4f, LeanOut = 2.4f, LeanUp = 2.2f, LeanPulls = 1.15f;
         const string SlingWord = "beachsling", SharkWord = "beachshark", PartWord = "beachparts";
 
         static void Voyage()
@@ -307,9 +309,14 @@ namespace QuestWater.EditorTools
             var pouch = Tool(root, "Sling " + number, Vector3.zero, Quaternion.identity, 1);
             Draw(pouch, "Look", Toy("Slingpouch"), wood);
             Grip(pouch, new Vector3(0, 0, -0.16f), Quaternion.Euler(0, 0, 90), 0.36f, 0.02f);
-            Box(pouch, new Vector3(0, 0, -0.06f), new Vector3(0.5f, 0.2f, 0.12f));
+            // Nothing solid on it: whoever stands in front of it is moved by the graph, and it must not stop them on their way back into it.
+            // Only hands touch it. At forty metres a second it must not knock over who stands beside it.
+            foreach (var part in pouch.GetComponentsInChildren<Collider>()) part.excludeLayers = 1 << 23;
             var body = pouch.GetComponent<Rigidbody>();
             (body.useGravity, body.linearDamping, body.angularDamping) = (false, 3, 5);
+            // As heavy to turn as the pouch is large: with the thin grip alone, a hard pull would tear its joint apart.
+            (body.automaticCenterOfMass, body.automaticInertiaTensor) = (false, false);
+            (body.centerOfMass, body.inertiaTensor, body.inertiaTensorRotation) = (new Vector3(0, 0, -0.06f), new Vector3(0.01f, 0.022f, 0.024f), Quaternion.identity);
             Set(pouch.GetComponent<BSSyncedObject>(), "resetAfterSeconds", p => p.floatValue = 20);
             // The bands give no more than so far.
             var ends = pouch.gameObject.AddComponent<ConfigurableJoint>();
@@ -342,13 +349,13 @@ namespace QuestWater.EditorTools
                 Run(o.gameObject, band);
                 Vars(o.gameObject).Set("to", to);
             }
-            Run(pouch.gameObject, SlingGraph(number));
+            Run(pouch.gameObject, SlingGraph(number, way));
             var kept = Vars(pouch.gameObject);
             kept.Set("home", pouch.position);
             kept.Set("turn", pouch.rotation);
             kept.Set("had", 0f);
             kept.Set("code", 0f);
-            foreach (string n in new[] { "pull x", "pull z", "pull", "flies", "flies at" }) kept.Set(n, 0f);
+            foreach (string n in new[] { "pull x", "pull z", "pull", "flies", "flies at", "along", "aside", "lean", "front", "best", "back" }) kept.Set(n, 0f);
             foreach (string n in new[] { "want", "flies from" }) kept.Set(n, Vector3.zero);
         }
 
@@ -472,12 +479,16 @@ namespace QuestWater.EditorTools
 
         static ValueOutput Whole(FlowGraph g, ValueOutput a, float part, float x, float y) => Do(g, typeof(Mathf), "Floor", x + 150, y, Times(g, a, null, part, x, y));
 
-        /// <summary>The pouch springs home when nobody holds it. Whoever let go flies, and everybody who stood beside them.</summary>
-        static ScriptGraphAsset SlingGraph(int number)
+        /// <summary>
+        /// The pouch springs home when nobody holds it, and shoots whoever stood in front of it, so it takes a friend to pull; the one who pulls
+        /// stays, unless they stepped in front of it themselves. Who walks backwards into it alone stretches it with their own steps, and is
+        /// flung a little as soon as they give way.
+        /// </summary>
+        static ScriptGraphAsset SlingGraph(int number, Vector3 way)
         {
             string word = SlingWord + number + "x";
             var (slingOut, slingUp) = Power(number);
-            var g = new FlowGraph { title = "Island sling", summary = "Shoots the player who lets go of it, and those beside them." };
+            var g = new FlowGraph { title = "Island sling", summary = "Shoots the players in front of it when somebody lets go." };
             Type body = typeof(Rigidbody);
             ValueOutput At(float x, float y) => Of(g, typeof(Transform), "position", x, y);
             ValueOutput Gap(string axis, float x, float y) => Less(g, Of(g, typeof(Vector3), axis, x - 200, y, Kept(g, "home", x - 400, y)), Of(g, typeof(Vector3), axis, x - 200, y + 100, At(x - 400, y + 100)), x, y);
@@ -500,13 +511,8 @@ namespace QuestWater.EditorTools
             var enough = Ask(g, KeptAs(g, "pull", s.x - 300, 900), true, 0.6f, s.x, 600);
             s.Next(enough.enter, enough.ifTrue);
             s.x += 400;
-            Shove(g, s, v =>
-            {
-                Times(g, KeptAs(g, "pull x", s.x - 300, 900), null, slingOut, s.x - 150, 900).ConnectToValid(v.inputParameters[0]);
-                Times(g, KeptAs(g, "pull", s.x - 300, 1000), null, slingUp, s.x - 150, 1000).ConnectToValid(v.inputParameters[1]);
-                Times(g, KeptAs(g, "pull z", s.x - 300, 1100), null, slingOut, s.x - 150, 1100).ConnectToValid(v.inputParameters[2]);
-            }, true);
-            s.x += 400;
+            var twang = Add(g, new InvokeMember(new Member(typeof(AudioSource), "Play", Type.EmptyTypes)), s.x, 600);
+            s.Next(twang.enter, twang.exit);
             // The time of one's own shot, for the question below: before the word, which may come back at once.
             var when = SetGlobal(g, "SetGlobalFloat", typeof(float), s.x, 600);
             Give(when, 0, "_QWSlung");
@@ -515,42 +521,64 @@ namespace QuestWater.EditorTools
             // For the others: how far it was pulled, in steps of 5 cm.
             ValueOutput Twentieths(string name, float y) => Do(g, typeof(Mathf), "Clamp", s.x - 150, y, Do(g, typeof(Mathf), "Round", s.x - 300, y, Sum(g, KeptAs(g, name, s.x - 700, y), 20, 500, s.x - 500, y)), 0f, 999f);
             SendCode(g, s, word, Plus(g, Times(g, Twentieths("pull x", 1300), null, 1000, s.x, 1300), Twentieths("pull z", 1600), s.x + 200, 1300));
-            var twang = Add(g, new InvokeMember(new Member(typeof(AudioSource), "Play", Type.EmptyTypes)), s.x, 600);
-            s.Next(twang.enter, twang.exit);
+            ShootsWhoIsInFront(s);
 
             var h = HearCode(g, word, -800, 2400);
+            // Not twice: one's own word may come back.
+            var again = Ask(g, Do(g, typeof(Mathf), "Abs", h.x - 200, 2700, Less(g, Of(g, typeof(Time), "time", h.x - 500, 2700), Global(g, "_QWSlung", h.x - 500, 2800), h.x - 300, 2700)), true, 1f, h.x, 2400);
+            h.Next(again.enter, again.ifTrue);
             var loud = Add(g, new InvokeMember(new Member(typeof(AudioSource), "Play", Type.EmptyTypes)), h.x, 2400);
             h.Next(loud.enter, loud.exit);
-            var me = AskWhether(g, Add(g, new IsHeldByMe(), h.x - 200, 2600).held, h.x, 2400);
-            h.Next(me.enter, me.ifFalse);
-            h.x += 600;
-            // Not twice: one's own word may come back, and then one is already on the way.
-            var beside = Ask(g, Do(g, typeof(Vector3), "Distance", h.x - 250, 2700, Add(g, new GetLocalUserState(), h.x - 450, 2700).userPosition,
-                Do(g, typeof(Vector3), "MoveTowards", h.x - 450, 2900, Kept(g, "home", h.x - 900, 2900), At(h.x - 900, 3000), 99f)), false, 1.5f, h.x, 2400);
-            h.Next(beside.enter, beside.ifTrue);
-            h.x += 400;
-            var again = Ask(g, Less(g, Of(g, typeof(Time), "time", h.x - 500, 2700), Global(g, "_QWSlung", h.x - 500, 2800), h.x - 300, 2700), true, 2f, h.x, 2400);
-            h.Next(again.enter, again.ifTrue);
-            h.x += 400;
+            h.x += 500;
+            void Hears(string name, ValueOutput value) { var keep = Keep(g, name, value, h.x, 2400); h.Next(keep.assign, keep.assigned); h.x += 900; }
             ValueOutput High(float x, float y) => Whole(g, KeptAs(g, "code", x - 200, y), 0.001f, x, y);
-            ValueOutput PullX(float y) => Sum(g, High(h.x - 700, y), 0.05f, -25, h.x - 300, y);
-            ValueOutput PullZ(float y) => Sum(g, Less(g, KeptAs(g, "code", h.x - 900, y + 100), Times(g, High(h.x - 1000, y), null, 1000, h.x - 700, y), h.x - 500, y), 0.05f, -25, h.x - 300, y);
-            Shove(g, h, v =>
+            Hears("pull x", Sum(g, High(h.x - 700, 2800), 0.05f, -25, h.x - 300, 2800));
+            Hears("pull z", Sum(g, Less(g, KeptAs(g, "code", h.x - 900, 2900), Times(g, High(h.x - 1000, 2800), null, 1000, h.x - 700, 2800), h.x - 500, 2800), 0.05f, -25, h.x - 300, 2800));
+            ShootsWhoIsInFront(h);
+
+            // Worked out from the pull alone, the same for everybody: where it was let go, and how far before it, in its way, this player stands.
+            void ShootsWhoIsInFront(Steps p)
             {
-                Times(g, PullX(2800), null, slingOut, h.x - 100, 2800).ConnectToValid(v.inputParameters[0]);
-                Times(g, Plus(g, Do(g, typeof(Mathf), "Abs", h.x - 250, 3100, PullX(3100)), Do(g, typeof(Mathf), "Abs", h.x - 250, 3300, PullZ(3300)), h.x - 200, 3100), null, 0.8f * slingUp, h.x - 100, 3100).ConnectToValid(v.inputParameters[1]);
-                Times(g, PullZ(3600), null, slingOut, h.x - 100, 3600).ConnectToValid(v.inputParameters[2]);
-            }, true);
+                void Tell(string name, ValueOutput value) { var keep = Keep(g, name, value, p.x, 600); p.Next(keep.assign, keep.assigned); p.x += 700; }
+                ValueOutput Pull(string axis, float y) => KeptAs(g, "pull " + axis, p.x - 700, y);
+                ValueOutput From(string axis, float y) => Plus(g, Less(g, PlayerAxis(g, axis, p.x - 900, y), Of(g, typeof(Vector3), axis, p.x - 900, y + 100, Kept(g, "home", p.x - 1100, y + 100)), p.x - 700, y), Pull(axis, y + 200), p.x - 500, y);
+                ValueOutput By(ValueOutput a, float y) { var part = Add(g, new ScalarDivide(), p.x - 150, y); a.ConnectToValid(part.dividend); Do(g, typeof(Mathf), "Max", p.x - 250, y + 100, KeptAs(g, "pull", p.x - 400, y + 100), 0.1f).ConnectToValid(part.divisor); return part.quotient; }
+                p.x += 1200;
+                Tell("pull", Do(g, typeof(Mathf), "Sqrt", p.x - 100, 900, Plus(g, Times(g, Pull("x", 900), Pull("x", 900), 1, p.x - 400, 900), Times(g, Pull("z", 1100), Pull("z", 1100), 1, p.x - 400, 1100), p.x - 200, 900)));
+                p.x += 600;
+                Tell("along", By(Plus(g, Times(g, From("x", 900), Pull("x", 1300), 1, p.x - 350, 900), Times(g, From("z", 1500), Pull("z", 1900), 1, p.x - 350, 1500), p.x - 250, 900), 900));
+                p.x += 600;
+                Tell("aside", By(Less(g, Times(g, From("x", 900), Pull("z", 1300), 1, p.x - 350, 900), Times(g, From("z", 1500), Pull("x", 1900), 1, p.x - 350, 1500), p.x - 250, 900), 900));
+                void Must(ValueOutput value, bool above, float than) { var ask = Ask(g, value, above, than, p.x, 600); p.Next(ask.enter, ask.ifTrue); p.x += 500; }
+                Must(KeptAs(g, "along", p.x - 300, 900), true, InFront);
+                Must(KeptAs(g, "along", p.x - 300, 900), false, 1.7f);
+                Must(Do(g, typeof(Mathf), "Abs", p.x - 200, 900, KeptAs(g, "aside", p.x - 400, 900)), false, 0.75f);
+                Must(Do(g, typeof(Mathf), "Abs", p.x - 200, 900, Less(g, PlayerAxis(g, "y", p.x - 600, 900), Of(g, typeof(Vector3), "y", p.x - 600, 1000, At(p.x - 800, 1000)), p.x - 400, 900)), false, 1.8f);
+                Shove(g, p, v =>
+                {
+                    Times(g, KeptAs(g, "pull x", p.x - 300, 900), null, slingOut, p.x - 150, 900).ConnectToValid(v.inputParameters[0]);
+                    Times(g, KeptAs(g, "pull", p.x - 300, 1000), null, slingUp, p.x - 150, 1000).ConnectToValid(v.inputParameters[1]);
+                    Times(g, KeptAs(g, "pull z", p.x - 300, 1100), null, slingOut, p.x - 150, 1100).ConnectToValid(v.inputParameters[2]);
+                }, true);
+            }
 
             Corrected(g, -800, 6500);
+            Leans(g, way);
 
             // Home again, like a spring.
             var theirs = AskWhether(g, Of(g, body, "isKinematic", -800, 4300), -600, 4100);
             Add(g, new FixedUpdate(), -800, 4100).trigger.ConnectToValid(theirs.enter);
             var held = AskWhether(g, Add(g, new HolderId(), -500, 4300).isHeld, -300, 4100);
             theirs.ifFalse.ConnectToValid(held.enter);
+            // Somebody leans into it: it lies at their back.
+            var leant = Ask(g, KeptAs(g, "lean", -300, 5000), true, 0.5f, -150, 3900);
+            held.ifFalse.ConnectToValid(leant.enter);
+            var follow = Add(g, new SetMember(new Member(body, "linearVelocity")), 300, 3700);
+            Do(g, typeof(Vector3), "op_Multiply", 150, 3850, Do(g, typeof(Vector3), "op_Subtraction", 0, 3850, Do(g, typeof(Vector3), "op_Subtraction", -150, 3850, Kept(g, "home", -400, 3850),
+                Do(g, typeof(Vector3), "op_Multiply", -300, 3700, Add(g, new Literal(typeof(Vector3), way), -500, 3700).output, KeptAs(g, "back", -500, 3780))), At(-300, 3950)), 14f).ConnectToValid(follow.input);
+            leant.ifTrue.ConnectToValid(follow.assign);
             var away = Ask(g, Do(g, typeof(Vector3), "Distance", -200, 4400, Kept(g, "home", -400, 4400), At(-400, 4500)), true, 0.015f, 0, 4100);
-            held.ifFalse.ConnectToValid(away.enter);
+            leant.ifFalse.ConnectToValid(away.enter);
             var f = new Steps(g, away.ifTrue, 800);
             var pull = Triple(g, f.x, 4100);
             foreach (var (axis, i) in new[] { ("x", 0), ("y", 1), ("z", 2) }) Times(g, Gap(axis, f.x - 250, 4300 + 220 * i), null, 80, f.x - 100, 4300 + 220 * i).ConnectToValid(pull.inputParameters[i]);
@@ -562,11 +590,111 @@ namespace QuestWater.EditorTools
             return SaveGraph("Island sling " + number, g);
         }
 
+        /// <summary>
+        /// Who comes from in front of a free pouch and walks on backwards takes it along. Its bands pull at the belt under their feet the more, the
+        /// further it is, so that their own steps decide how far they get. As soon as they give way by a hand's breadth, it flings them.
+        /// </summary>
+        static void Leans(FlowGraph g, Vector3 way)
+        {
+            const float top = 9000;
+            ValueOutput Time_(float x, float y) => Of(g, typeof(Time), "time", x, y);
+            ValueOutput Rel(string axis, float x, float y) => Less(g, PlayerAxis(g, axis, x, y), Of(g, typeof(Vector3), axis, x, y + 100, Kept(g, "home", x - 200, y + 100)), x + 200, y);
+            // Nothing more for whoever is far away, unless it still has to end.
+            var close = Ask(g, Plus(g, Sum(g, KeptAs(g, "lean", -1300, top + 300), -100, 0, -1100, top + 300), Do(g, typeof(Vector3), "Distance", -1100, top + 500, Add(g, new GetLocalUserState(), -1300, top + 500).userPosition, Kept(g, "home", -1300, top + 600)), -900, top + 300), false, 5f, -600, top);
+            Add(g, new Update(), -900, top).trigger.ConnectToValid(close.enter);
+            var s = new Steps(g, close.ifTrue, 0);
+            void Hold(string name, ValueOutput value) { var keep = Keep(g, name, value, s.x, top); s.Next(keep.assign, keep.assigned); s.x += 700; }
+            s.x += 600;
+            // Metres in front of its place, less than nothing behind it; and beside it.
+            Hold("along", Plus(g, Times(g, Rel("x", s.x - 700, top + 300), null, way.x, s.x - 300, top + 300), Times(g, Rel("z", s.x - 700, top + 600), null, way.z, s.x - 300, top + 600), s.x - 150, top + 300));
+            s.x += 400;
+            Hold("aside", Do(g, typeof(Mathf), "Abs", s.x - 50, top + 300, Less(g, Times(g, Rel("x", s.x - 700, top + 300), null, way.z, s.x - 300, top + 300), Times(g, Rel("z", s.x - 700, top + 600), null, way.x, s.x - 300, top + 600), s.x - 150, top + 300)));
+            var leans = Ask(g, KeptAs(g, "lean", s.x - 300, top + 300), true, 0.5f, s.x, top);
+            s.Next(leans.enter, leans.ifTrue);
+
+            // ---- leaning
+            s.x += 600;
+            Hold("back", Do(g, typeof(Mathf), "Clamp", s.x - 100, top + 300, Sum(g, KeptAs(g, "along", s.x - 400, top + 300), -1, LeanFrom, s.x - 250, top + 300), 0f, LeanMost));
+            Hold("best", Do(g, typeof(Mathf), "Max", s.x - 100, top + 300, KeptAs(g, "best", s.x - 300, top + 300), KeptAs(g, "back", s.x - 300, top + 400)));
+            var free = AskWhether(g, Add(g, new HolderId(), s.x - 300, top + 300).isHeld, s.x, top);
+            s.Next(free.enter, free.ifFalse);
+            s.x += 500;
+            var still = Ask(g, KeptAs(g, "aside", s.x - 300, top + 300), false, 0.8f, s.x, top);
+            s.Next(still.enter, still.ifTrue);
+            s.x += 500;
+            void Pulls(Steps on, float y, bool off = false)
+            {
+                foreach (var (name, part) in new[] { ("_QWLeanX", way.x), ("_QWLeanZ", way.z) })
+                {
+                    var set = SetGlobal(g, "SetGlobalFloat", typeof(float), on.x, y);
+                    Give(set, 0, name);
+                    if (off) Give(set, 1, 0f); else Times(g, KeptAs(g, "back", on.x - 300, y + 300), null, LeanPulls * part, on.x - 150, y + 300).ConnectToValid(set.inputParameters[1]);
+                    on.Next(set.enter, set.exit);
+                    on.x += 400;
+                }
+            }
+            Pulls(s, top);
+            var gives = Ask(g, Less(g, KeptAs(g, "best", s.x - 400, top + 300), KeptAs(g, "back", s.x - 400, top + 400), s.x - 250, top + 300), true, 0.09f, s.x, top);
+            s.Next(gives.enter, gives.ifTrue);
+            // ---- it is over
+            var e = new Steps(g, gives.ifTrue, s.x + 800);
+            var ends = Keep(g, "lean", Plain(g, 0, e.x - 200, top + 800), e.x, top);
+            foreach (var from in new[] { gives.ifTrue, free.ifTrue, still.ifFalse }) from.ConnectToValid(ends.assign);
+            e.last = ends.assigned;
+            e.x += 500;
+            Pulls(e, top, true);
+            var far = Ask(g, KeptAs(g, "best", e.x - 300, top + 300), true, 0.45f, e.x, top);
+            e.Next(far.enter, far.ifTrue);
+            var near = Ask(g, KeptAs(g, "aside", e.x - 100, top + 300), false, 0.8f, e.x + 200, top);
+            e.Next(near.enter, near.ifTrue);
+            var held = AskWhether(g, Add(g, new HolderId(), e.x + 100, top + 300).isHeld, e.x + 400, top);
+            e.Next(held.enter, held.ifFalse);
+            e.x += 800;
+            var twang = Add(g, new InvokeMember(new Member(typeof(AudioSource), "Play", Type.EmptyTypes)), e.x, top);
+            e.Next(twang.enter, twang.exit);
+            e.x += 400;
+            ValueOutput Best(float by, float y) => Times(g, KeptAs(g, "best", e.x - 400, y), null, by, e.x - 200, y);
+            Shove(g, e, v =>
+            {
+                Best(LeanOut * way.x, top + 300).ConnectToValid(v.inputParameters[0]);
+                Best(LeanUp, top + 450).ConnectToValid(v.inputParameters[1]);
+                Best(LeanOut * way.z, top + 600).ConnectToValid(v.inputParameters[2]);
+            }, true);
+
+            // ---- does it begin? From in front of it, close by, within the last moment, and now against it.
+            const float low = top + 2500;
+            var b = new Steps(g, leans.ifFalse, 3600);
+            void Must(ValueOutput value, bool above, float than) { var ask = Ask(g, value, above, than, b.x, low); b.Next(ask.enter, ask.ifTrue); b.x += 500; }
+            Must(KeptAs(g, "aside", b.x - 300, low + 300), false, 0.45f);
+            Must(KeptAs(g, "along", b.x - 300, low + 300), false, 1f);
+            Must(KeptAs(g, "along", b.x - 300, low + 300), true, -0.5f);
+            Must(Do(g, typeof(Mathf), "Abs", b.x - 200, low + 300, Less(g, PlayerAxis(g, "y", b.x - 600, low + 300), Of(g, typeof(Vector3), "y", b.x - 600, low + 400, Kept(g, "home", b.x - 800, low + 400)), b.x - 400, low + 300)), false, 1f);
+            var front = Ask(g, KeptAs(g, "along", b.x - 300, low + 300), true, LeanFrom, b.x, low);
+            b.Next(front.enter, front.ifFalse);
+            front.ifTrue.ConnectToValid(Keep(g, "front", Time_(b.x, low - 300), b.x + 200, low - 500).assign);
+            b.x += 600;
+            Must(Do(g, typeof(Mathf), "Abs", b.x - 200, low + 300, Less(g, Time_(b.x - 600, low + 300), KeptAs(g, "front", b.x - 600, low + 400), b.x - 400, low + 300)), false, 0.4f);
+            Must(KeptAs(g, "flies", b.x - 300, low + 300), false, 0.5f);
+            var taken = AskWhether(g, Add(g, new HolderId(), b.x - 300, low + 300).isHeld, b.x, low);
+            b.Next(taken.enter, taken.ifFalse);
+            b.x += 500;
+            foreach (var (name, value) in new[] { ("best", 0), ("back", 0), ("front", -9), ("lean", 1) }) { var keep = Keep(g, name, Plain(g, value, b.x - 200, low + 300), b.x, low); b.Next(keep.assign, keep.assigned); b.x += 300; }
+            var mine = AskWhether(g, Of(g, typeof(Rigidbody), "isKinematic", b.x - 300, low + 300), b.x, low); // another player moved it last
+            b.Next(mine.enter, mine.ifTrue);
+            mine.ifTrue.ConnectToValid(Add(g, new InvokeMember(new Member(typeof(BS.BSSyncedObject), "_TakeOwnership", Type.EmptyTypes)), b.x + 300, low).enter);
+        }
+
         // ---------------------------------------------------------------- shark
 
         const float SpitUp = 3, SpitOn = -0.1f; // metres a second up, and towards the far side for each metre of ShoreReach
         const float SharkSize = 0.6f, SharkFrom = 26, SharkComes = 13, SharkDrags = 17; // metres and metres a second
+        // First it swims round the player. It always heads for a point that runs ahead of it on a wider circle, so its own is SharkRound / SharkSpin
+        // wide. Then it turns in, opens its jaws, and darts: they shut on the player, who is SharkJaws ahead of its middle.
+        const float SharkCircle = 8, SharkSpin = 1.2f, SharkRound = 7, SharkCircles = 8, SharkTurnsIn = 0.45f, SharkDarts = 14, SharkJaws = 1.5f;
+        const float SharkHolds = -0.15f; // how high it swims with a player in its jaws: they show above the water
         const float SharkEvery = 5, SharkOdds = 0.13f; // about every second who wades all the way meets it
+        const int SharkSeats = 4; // on the board and the rings: it takes players off them
+        const float SharkLikesIdlers = 0.45f; // the same for who sits or stands still on the board or a ring behind the surf
         const float OnLand = 1.3f; // eyes higher than this: no longer deep enough in the water for a shark
         static readonly Vector2 ShoreReach = new(26, 19); // from the island's middle to where the water is a metre deep
         // Home again it leaps over the island, spits the player out above the middle, and dives in on the other side.
@@ -627,7 +755,7 @@ namespace QuestWater.EditorTools
                 kept.Set("animator", animator);
                 kept.Set("busy", false);
                 kept.Set("goal", Vector3.zero);
-                foreach (string n in new[] { "stage", "speed", "code", "ux", "uz", "tx", "tz", "far", "next look", "slot", "leap at", "leaps", "goes" }) kept.Set(n, 0f);
+                foreach (string n in new[] { "stage", "speed", "code", "ux", "uz", "tx", "tz", "far", "next look", "slot", "leap at", "leaps", "goes", "round", "turn", "spin", "since" }) kept.Set(n, 0f);
                 var splash = new GameObject("Splash");
                 splash.transform.SetParent(root.transform, false);
                 kept.Set("splash", Sound(splash, "Sea closes", 0.8f, 8, 60, false, false));
@@ -635,23 +763,39 @@ namespace QuestWater.EditorTools
                 return root;
             }
             var mine = One("Shark");
-            var body = mine.AddComponent<Rigidbody>();
-            (body.isKinematic, body.useGravity) = (true, false);
-            var hold = mine.AddComponent<BSAttachedObject>();
-            Set(hold, "attachmentType", p => p.intValue = (int)AttachmentType.Physics);
-            Set(hold, "avatarAttachmentType", p => p.intValue = (int)AvatarAttachmentType.AvatarAttachTo);
-            Set(hold, "attachmentPosition", p => p.vector3Value = new Vector3(0, -0.35f, 1.5f));
-            Set(hold, "jointAvatar", p => p.boolValue = true);
-            foreach (string off in new[] { "isSeat", "unseatOnMove", "unseatOnJump" }) Set(hold, off, p => p.boolValue = false);
             Run(mine, SharkGraph());
             var seen = SharkSeenGraph();
+            var all = new GameObject("Sharks for others").transform;
+            var own = Vars(mine);
+            own.Set("me", mine.transform);
+            var rides = UnityEngine.Object.FindObjectsByType<BSSeat>(FindObjectsSortMode.None).Where(seat => seat.GetComponentInParent<BSSyncedObject>()).OrderBy(seat => seat.GetComponentInParent<BSSyncedObject>().name + seat.name).ToArray();
+            if (rides.Length != SharkSeats) throw new InvalidOperationException($"{rides.Length} seats on things that float, not {SharkSeats}");
+            for (int i = 0; i < SharkSeats; i++) own.Set("seat " + i, rides[i]);
+            own.Set("others", all);
             for (int i = 0; i < OtherArms; i++)
             {
                 var theirs = One("Shark for others " + (i + 1));
                 Run(theirs, seen);
                 Vars(theirs).Set("slot", (float)i);
+                theirs.transform.SetParent(all, true);
+                // What a player hangs from, by the hips. The app joins them to the very middle of it, whatever offset it is given, and shows them
+                // to all others on their own copy of it. So each player has one, in the jaws of the shark that the others see; their own shark borrows it.
+                var jaws = new GameObject("Jaws " + (i + 1));
+                jaws.transform.SetParent(theirs.transform, false);
+                jaws.transform.localPosition = new Vector3(0, -0.15f, SharkJaws);
+                var body = jaws.AddComponent<Rigidbody>();
+                (body.isKinematic, body.useGravity) = (true, false);
+                var hold = jaws.AddComponent<BSAttachedObject>();
+                Set(hold, "attachmentType", p => p.intValue = (int)AttachmentType.Physics);
+                Set(hold, "avatarAttachmentType", p => p.intValue = (int)AvatarAttachmentType.AvatarAttachTo);
+                Set(hold, "jointAvatar", p => p.boolValue = true);
+                foreach (string off in new[] { "isSeat", "unseatOnMove", "unseatOnJump" }) Set(hold, off, p => p.boolValue = false);
+                if (jaws.transform.GetSiblingIndex() != SharkJawsChild) throw new InvalidOperationException("The jaws are not where the graph looks for them");
+                if (i == 0) { own.Set("home", theirs.transform); own.Set("jaws", jaws.transform); }
             }
         }
+
+        const int SharkJawsChild = 2; // after the rig and the splash
 
         static void SharkSwims(FlowGraph g, bool mine, float y)
         {
@@ -660,25 +804,35 @@ namespace QuestWater.EditorTools
             var on = Ask(g, KeptAs(g, "stage", -900, y + 250), true, 0.5f, -600, y);
             Add(g, new Update(), -900, y).trigger.ConnectToValid(on.enter);
             var s = new Steps(g, on.ifTrue, -200);
-            if (mine)
             {
-                // While it comes it follows the player; while it drags them the waves leave them alone.
+                // While it hunts it follows its place beside the player; while it drags them the waves leave them alone.
                 var hunts = Ask(g, KeptAs(g, "stage", s.x - 300, y + 250), false, 1.5f, s.x, y);
                 s.last.ConnectToValid(hunts.enter);
                 var there = Triple(g, s.x + 400, y);
-                PlayerAxis(g, "x", s.x + 200, y + 300).ConnectToValid(there.inputParameters[0]);
-                SwimAt(g, -0.55f, s.x + 100, y + 500).ConnectToValid(there.inputParameters[1]);
-                PlayerAxis(g, "z", s.x + 200, y + 700).ConnectToValid(there.inputParameters[2]);
+                ValueOutput Beside(string axis, string round, float h) => Plus(g, SharkPrey(g, mine, axis, s.x - 100, h), Times(g, KeptAs(g, "round", s.x - 300, h + 100),
+                    Do(g, typeof(Mathf), round, s.x - 150, h + 200, Plus(g, KeptAs(g, "turn", s.x - 700, h + 200), Times(g, KeptAs(g, "spin", s.x - 700, h + 300), Less(g, Of(g, typeof(Time), "time", s.x - 900, h + 400), KeptAs(g, "since", s.x - 900, h + 500), s.x - 700, h + 400), 1, s.x - 500, h + 300), s.x - 350, h + 200)), 1, s.x, h + 100), s.x + 200, h);
+                Beside("x", "Cos", y + 900).ConnectToValid(there.inputParameters[0]);
+                SwimAt(g, -0.45f, s.x + 100, y + 500).ConnectToValid(there.inputParameters[1]);
+                Beside("z", "Sin", y + 1600).ConnectToValid(there.inputParameters[2]);
                 hunts.ifTrue.ConnectToValid(there.enter);
                 var goal = Keep(g, "goal", there.result, s.x + 700, y);
                 there.exit.ConnectToValid(goal.assign);
-                var rides = SetGlobal(g, "SetGlobalFloat", typeof(float), s.x + 400, y - 400);
-                Give(rides, 0, "_QWRides");
-                Of(g, typeof(Time), "time", s.x + 200, y - 300).ConnectToValid(rides.inputParameters[1]);
-                hunts.ifFalse.ConnectToValid(rides.enter);
                 var both = Keep(g, "near", Plain(g, 0, s.x + 800, y + 200), s.x + 1000, y);
                 goal.assigned.ConnectToValid(both.assign);
-                rides.exit.ConnectToValid(both.assign);
+                if (mine)
+                {
+                    var rides = SetGlobal(g, "SetGlobalFloat", typeof(float), s.x + 400, y - 400);
+                    Give(rides, 0, "_QWRides");
+                    Of(g, typeof(Time), "time", s.x + 200, y - 300).ConnectToValid(rides.inputParameters[1]);
+                    hunts.ifFalse.ConnectToValid(rides.enter);
+                    // Nor does the tentacle take them out of its jaws.
+                    var safe = SetGlobal(g, "SetGlobalFloat", typeof(float), s.x + 700, y - 400);
+                    Give(safe, 0, "_QWAfloat");
+                    Of(g, typeof(Time), "time", s.x + 500, y - 300).ConnectToValid(safe.inputParameters[1]);
+                    rides.exit.ConnectToValid(safe.enter);
+                    safe.exit.ConnectToValid(both.assign);
+                }
+                else hunts.ifFalse.ConnectToValid(both.assign);
                 s.last = both.assigned;
                 s.x += 1400;
             }
@@ -698,7 +852,7 @@ namespace QuestWater.EditorTools
                     ValueOutput Share(float h) => Sum(g, KeptAs(g, "leaps", l.x - 800, h), 1, ahead, l.x - 650, h);
                     foreach (var (axis, i, reach, middle) in new[] { ("x", 0, ShoreReach.x, HomeMiddle.x), ("z", 2, ShoreReach.y, HomeMiddle.y) })
                         Sum(g, Times(g, KeptAs(g, "u" + axis, l.x - 500, down + 200 + 300 * i), Sum(g, Share(down + 300 + 300 * i), -(1 + LeapOver), 1, l.x - 500, down + 300 + 300 * i), reach, l.x - 300, down + 200 + 300 * i), 1, middle, l.x - 150, down + 200 + 300 * i).ConnectToValid(at.inputParameters[i]);
-                    Plus(g, SwimAt(g, -0.35f, l.x - 500, down + 500), Times(g, Share(down + 600), Sum(g, Share(down + 700), -1, 1, l.x - 450, down + 700), 4 * LeapHigh, l.x - 300, down + 600), l.x - 150, down + 500).ConnectToValid(at.inputParameters[1]);
+                    Plus(g, SwimAt(g, SharkHolds, l.x - 500, down + 500), Times(g, Share(down + 600), Sum(g, Share(down + 700), -1, 1, l.x - 450, down + 700), 4 * LeapHigh, l.x - 300, down + 600), l.x - 150, down + 500).ConnectToValid(at.inputParameters[1]);
                     l.Next(at.enter, at.exit);
                     return at;
                 }
@@ -733,9 +887,58 @@ namespace QuestWater.EditorTools
         /// <summary>A height so far from the level of the sea, with its tide.</summary>
         static ValueOutput SwimAt(FlowGraph g, float off, float x, float y) => Sum(g, Global(g, "_QWSetTide", x, y), 0.1f, off, x + 200, y);
 
-        static void SharkActs(FlowGraph g, Steps s, string what)
+        /// <summary>Where its prey is: this player, or where another was last said to be.</summary>
+        static ValueOutput SharkPrey(FlowGraph g, bool mine, string axis, float x, float y) => mine ? PlayerAxis(g, axis, x, y) : KeptAs(g, "t" + axis, x, y);
+
+        /// <summary>Comes, swims round its prey, turns in and darts: goes on when its jaws reach it. The same for who is hunted and who sees it.</summary>
+        static void SharkStalks(FlowGraph g, Steps s, bool mine, Action tells)
         {
-            var play = Call(g, typeof(Animator), "CrossFadeInFixedTime", s.x, 600, Kept(g, "animator", s.x - 200, 760), what, 0.2f);
+            void Set(string name, float value) => SharkNumber(g, s, name, Plain(g, value, s.x - 200, 800));
+            void Now() => SharkNumber(g, s, "since", Of(g, typeof(Time), "time", s.x - 200, 800));
+            Set("round", SharkCircle);
+            Set("spin", 0);
+            SharkNumber(g, s, "turn", Do(g, typeof(Mathf), "Atan2", s.x - 200, 800, KeptAs(g, "uz", s.x - 400, 800), KeptAs(g, "ux", s.x - 400, 900)));
+            Set("speed", SharkComes);
+            Set("stage", 1);
+            s.Rig(true);
+            SharkActs(g, s, "Swim");
+            tells?.Invoke();
+            s.Wait((SharkFrom - SharkCircle) / SharkComes);
+            Set("speed", SharkRound);
+            Now();
+            Set("spin", SharkSpin);
+            const int parts = 4;
+            for (int i = 0; i < parts; i++)
+            {
+                s.Wait(SharkCircles / parts);
+                if (i < parts - 1) tells?.Invoke(); // the hunted walks on
+            }
+            // Straight at them from where it is now.
+            ValueOutput Off(string axis, float y) => Less(g, Of(g, typeof(Vector3), axis, s.x - 600, y, Of(g, typeof(Transform), "position", s.x - 800, y)), SharkPrey(g, mine, axis, s.x - 600, y + 100), s.x - 400, y);
+            s.x += 600;
+            SharkNumber(g, s, "turn", Do(g, typeof(Mathf), "Atan2", s.x - 200, 800, Off("z", 800), Off("x", 1100)));
+            Set("spin", 0);
+            Set("round", SharkJaws);
+            Set("speed", 3);
+            Now();
+            s.Wait(SharkTurnsIn - 0.2f);
+            SharkActs(g, s, "Bite", 0.1f); // the jaws shut 0.45 s after this
+            s.Wait(0.2f);
+            Set("speed", SharkDarts);
+            s.x += 900;
+            var there = Add(g, new WaitUntilUnit(), s.x, 600);
+            var close = Add(g, new Less { numeric = true }, s.x - 200, 800);
+            // There, or given up after three seconds.
+            Do(g, typeof(Mathf), "Min", s.x - 300, 800, Do(g, typeof(Vector3), "Distance", s.x - 450, 800, Of(g, typeof(Transform), "position", s.x - 700, 800), Kept(g, "goal", s.x - 700, 900)),
+                Sum(g, Less(g, Of(g, typeof(Time), "time", s.x - 900, 1100), KeptAs(g, "since", s.x - 900, 1200), s.x - 700, 1100), -1, 3, s.x - 600, 1100)).ConnectToValid(close.a);
+            close.b.SetDefaultValue(0.35f);
+            close.comparison.ConnectToValid(there.condition);
+            s.Next(there.enter, there.exit);
+        }
+
+        static void SharkActs(FlowGraph g, Steps s, string what, float over = 0.2f)
+        {
+            var play = Call(g, typeof(Animator), "CrossFadeInFixedTime", s.x, 600, Kept(g, "animator", s.x - 200, 760), what, over);
             s.Next(play.enter, play.exit);
         }
 
@@ -808,6 +1011,9 @@ namespace QuestWater.EditorTools
         static ValueOutput ShoreAt(FlowGraph g, string axis, float x, float y) =>
             axis == "x" ? Sum(g, KeptAs(g, "ux", x, y), ShoreReach.x, HomeMiddle.x, x + 150, y) : Sum(g, KeptAs(g, "uz", x, y), ShoreReach.y, HomeMiddle.y, x + 150, y);
 
+        /// <summary>How high this player's eyes are; on the board or a ring, as if they swam beside it.</summary>
+        static ValueOutput Eyes(FlowGraph g, float x, float y) => Less(g, PlayerAxis(g, "y", x - 200, y), Times(g, Riding(g, x - 300, y + 200), null, 1.5f, x - 150, y + 200), x, y);
+
         static ScriptGraphAsset SharkGraph()
         {
             var g = new FlowGraph { title = "Shark", summary = "Now and then it catches this player on the open sea and drags them home." };
@@ -818,12 +1024,15 @@ namespace QuestWater.EditorTools
                 ValueOutput Off(Vector2 from) => Do(g, typeof(Vector3), "Distance", s.x - 250, -2100, Add(g, new GetLocalUserState(), s.x - 450, -2100).userPosition, new Vector3(from.x, 1, from.y));
                 var idle = AskWhether(g, Kept(g, "busy", s.x - 200, -2200), s.x, -2400);
                 s.Next(idle.enter, idle.ifFalse);
-                Must(Off(HomeMiddle), true, 42f);
+                // On the open sea. Who rides something is hunted behind the surf already, and only while they do not move.
+                ValueOutput Share(ValueOutput a, float from, float to, float y) => Do(g, typeof(Mathf), "InverseLerp", s.x - 100, y, from, to, a);
+                var behind = Times(g, Riding(g, s.x - 1200, -1700), Sum(g, InSurf(g, PlayerAxis(g, "x", s.x - 2800, -1500), PlayerAxis(g, "z", s.x - 2800, -1200), 1, s.x - 2500, -1500), -1, 1, s.x - 900, -1500), 1, s.x - 700, -1700);
+                Must(Do(g, typeof(Mathf), "Max", s.x - 50, -1900, Share(Off(HomeMiddle), 42, 42.1f, -2100), behind), true, 0.5f);
+                Must(Do(g, typeof(Mathf), "Max", s.x - 100, -1900, Afloat(g, s.x - 600, -2000, "_QWUnderWay"), Sum(g, Riding(g, s.x - 600, -1700), -99, 99, s.x - 300, -1700)), true, 4f);
                 foreach (var island in OtherIslands) Must(Off(island.at), true, 19f);
                 Must(Off(GreatAt), true, 42f);
-                Must(PlayerAxis(g, "y", s.x - 200, -2200), false, OnLand);
-                Must(Global(g, "_QWSurfs", s.x - 200, -2200), false, 0.5f);
-                Must(Do(g, typeof(UnityEngine.Random), "Range", s.x - 200, -2200, 0f, 1f), false, SharkOdds);
+                Must(Eyes(g, s.x - 200, -2200), false, OnLand);
+                Must(Less(g, Do(g, typeof(UnityEngine.Random), "Range", s.x - 400, -2200, 0f, 1f), Times(g, Riding(g, s.x - 400, -2000), null, SharkLikesIdlers - SharkOdds, s.x - 300, -2000), s.x - 200, -2200), false, SharkOdds);
                 s.last.ConnectToValid(Tell(g, "hunt", null, s.x, -2400).enter);
             }
             {
@@ -833,42 +1042,87 @@ namespace QuestWater.EditorTools
                 void Stage(float n) => SharkNumber(g, s, "stage", Plain(g, n, s.x - 200, 800));
                 void Speed(float n) => SharkNumber(g, s, "speed", Plain(g, n, s.x - 200, 800));
                 void Here() { foreach (string axis in new[] { "x", "z" }) SharkNumber(g, s, "t" + axis, PlayerAxis(g, axis, s.x - 200, 900)); SharkWay(g, s); }
+                ValueOutput Whose() => Do(g, typeof(Mathf), "Repeat", s.x - 400, 1900, Sum(g, Do(g, typeof(Mathf), "Max", s.x - 800, 1900, Global(g, "_QWRank", s.x - 1000, 1900), 1f), 1, -1, s.x - 600, 1900), (float)OtherArms);
                 void Send(float flag)
                 {
                     s.x += 800;
                     ValueOutput Metres(string axis, float y) => Do(g, typeof(Mathf), "Round", s.x - 300, y, Sum(g, KeptAs(g, "t" + axis, s.x - 700, y), 1, 500, s.x - 500, y));
-                    var whose = Do(g, typeof(Mathf), "Repeat", s.x - 400, 1900, Sum(g, Do(g, typeof(Mathf), "Max", s.x - 800, 1900, Global(g, "_QWRank", s.x - 1000, 1900), 1f), 1, -1, s.x - 600, 1900), (float)OtherArms);
-                    SendCode(g, s, SharkWord, Plus(g, Sum(g, whose, 2e6f, flag * 1e6f, s.x - 200, 1900), Plus(g, Times(g, Metres("x", 1300), null, 1000, s.x - 150, 1300), Metres("z", 1600), s.x - 100, 1300), s.x, 1300));
+                    SendCode(g, s, SharkWord, Plus(g, Sum(g, Whose(), 2e6f, flag * 1e6f, s.x - 200, 1900), Plus(g, Times(g, Metres("x", 1300), null, 1000, s.x - 150, 1300), Metres("z", 1600), s.x - 100, 1300), s.x, 1300));
                 }
                 s.Keeps("busy", true);
                 Here();
                 SharkPut(g, s, true, axis => Sum(g, KeptAs(g, "u" + axis, s.x - 700, axis == "x" ? 900 : 1200), SharkFrom, 0, s.x - 500, axis == "x" ? 900 : 1200) is var off ? Plus(g, off, KeptAs(g, "t" + axis, s.x - 400, axis == "x" ? 1000 : 1300), s.x - 200, axis == "x" ? 900 : 1200) : null, -0.75f);
-                Speed(SharkComes);
                 SharkNumber(g, s, "goes", Plain(g, 40, s.x - 200, 800));
-                Stage(1);
-                s.Rig(true);
-                SharkActs(g, s, "Swim");
-                Send(0);
-                s.Wait(SharkFrom / SharkComes - 0.15f);
-                // Out of the water by now? Then it goes without.
-                var caught = Ask(g, PlayerAxis(g, "y", s.x - 200, 900), false, OnLand, s.x, 600);
+                SharkStalks(g, s, true, () =>
+                {
+                    foreach (string axis in new[] { "x", "z" }) SharkNumber(g, s, "t" + axis, PlayerAxis(g, axis, s.x - 200, 900));
+                    Send(0);
+                });
+                // Out of the water by now, or too far off? Then it goes without.
+                s.x += 600;
+                var caught = Ask(g, Do(g, typeof(Mathf), "Max", s.x - 200, 900, Plus(g, Eyes(g, s.x - 500, 900),
+                    // Who gets under way in time gets away.
+                    Times(g, Riding(g, s.x - 900, 1300), Do(g, typeof(Mathf), "InverseLerp", s.x - 900, 1500, 1f, 0.8f, Afloat(g, s.x - 1100, 1500, "_QWUnderWay")), 9, s.x - 700, 1300), s.x - 300, 900), Do(g, typeof(Vector3), "Distance", s.x - 350, 1100, Of(g, typeof(Transform), "position", s.x - 600, 1100), Kept(g, "goal", s.x - 600, 1200))), false, OnLand, s.x, 600);
                 s.Next(caught.enter, caught.ifTrue);
                 var missed = caught.ifFalse;
                 Here();
-                SharkActs(g, s, "Bite");
+                // Off the board or the ring.
+                for (int i = 0; i < SharkSeats; i++)
+                {
+                    s.x += 300;
+                    var sits = AskWhether(g, Of(g, typeof(BSSeat), "IsOccupiedByLocalPlayer", s.x - 200, 900, Kept(g, "seat " + i, s.x - 400, 900)), s.x, 600);
+                    var up = Call(g, typeof(BSSeat), "_Stand", s.x + 300, 500, Kept(g, "seat " + i, s.x + 100, 800));
+                    var join = Add(g, new Sequence { outputCount = 1 }, s.x + 600, 600);
+                    s.last.ConnectToValid(sits.enter);
+                    sits.ifTrue.ConnectToValid(up.enter);
+                    up.exit.ConnectToValid(join.enter);
+                    sits.ifFalse.ConnectToValid(join.enter);
+                    s.last = join.multiOutputs[0];
+                    s.x += 600;
+                }
+                s.Wait(0.06f);
+                // The jaws of this player's row.
+                SharkNumber(g, s, "slot", Whose());
+                InvokeMember Part(ValueOutput of, object number)
+                {
+                    var part = Add(g, new InvokeMember(new Member(typeof(Transform), "GetChild", new[] { typeof(int) })), s.x, 600);
+                    of.ConnectToValid(part.target);
+                    if (number is ValueOutput n) n.ConnectToValid(part.inputParameters[0]); else Give(part, 0, number);
+                    s.Next(part.enter, part.exit);
+                    return part;
+                }
+                void Goes(string to)
+                {
+                    var put = Add(g, new InvokeMember(new Member(typeof(Transform), "SetParent", new[] { typeof(Transform), typeof(bool) })), s.x, 600);
+                    Kept(g, "jaws", s.x - 200, 800).ConnectToValid(put.target);
+                    Kept(g, to, s.x - 200, 900).ConnectToValid(put.inputParameters[0]);
+                    Give(put, 1, false);
+                    s.Next(put.enter, put.exit);
+                }
+                ValueOutput Jaws() => Of(g, typeof(Transform), "gameObject", s.x - 200, 800, Kept(g, "jaws", s.x - 400, 800));
+                var row = Part(Kept(g, "others", s.x - 200, 800), Do(g, typeof(Mathf), "RoundToInt", s.x - 200, 900, KeptAs(g, "slot", s.x - 400, 900)));
+                var rest0 = Keep(g, "home", row.result, s.x, 600);
+                s.Next(rest0.assign, rest0.assigned);
+                var teeth = Part(Kept(g, "home", s.x - 200, 800), SharkJawsChild);
+                var bite = Keep(g, "jaws", teeth.result, s.x, 600);
+                s.Next(bite.assign, bite.assigned);
+                Goes("me");
                 var hold = Add(g, new AttachToPlayer(), s.x, 600);
+                Jaws().ConnectToValid(hold.target);
                 s.Next(hold.inputTrigger, hold.outputTrigger);
                 Stage(2);
                 Speed(SharkDrags);
-                SharkPut(g, s, false, axis => ShoreAt(g, axis, s.x - 500, axis == "x" ? 900 : 1200), -0.35f);
+                SharkPut(g, s, false, axis => ShoreAt(g, axis, s.x - 500, axis == "x" ? 900 : 1200), SharkHolds);
                 Send(1);
                 var trip = Add(g, new WaitForSecondsUnit(), s.x, 600);
                 Sum(g, KeptAs(g, "far", s.x - 500, 900), 1 / SharkDrags, 0.15f, s.x - 300, 900).ConnectToValid(trip.seconds);
                 s.Next(trip.enter, trip.exit);
                 SharkLeap(g, s);
                 var free = Add(g, new DetachFromPlayer(), s.x, 600);
+                Jaws().ConnectToValid(free.target);
                 s.Next(free.inputTrigger, free.outputTrigger);
                 s.Wait(0.05f);
+                Goes("home");
                 s.x += 400;
                 Shove(g, s, v =>
                 {
@@ -930,7 +1184,10 @@ namespace QuestWater.EditorTools
             SharkWay(g, s);
             var has = Ask(g, KeptAs(g, "caught", s.x - 300, 900), true, 0.5f, s.x, 600);
             s.last.ConnectToValid(has.enter);
-            has.ifFalse.ConnectToValid(Tell(g, "comes", null, s.x + 300, 800).enter);
+            // It is there already: then this only said where the player is now.
+            var first = Ask(g, KeptAs(g, "stage", s.x + 100, 1100), false, 0.5f, s.x + 300, 800);
+            has.ifFalse.ConnectToValid(first.enter);
+            first.ifTrue.ConnectToValid(Tell(g, "comes", null, s.x + 700, 800).enter);
             has.ifTrue.ConnectToValid(Tell(g, "drags", null, s.x + 300, 400).enter);
 
             Steps On(string name, float x)
@@ -941,20 +1198,17 @@ namespace QuestWater.EditorTools
             }
             var c = On("comes", 14000);
             SharkPut(g, c, true, axis => Plus(g, Sum(g, KeptAs(g, "u" + axis, c.x - 700, axis == "x" ? 900 : 1200), SharkFrom, 0, c.x - 500, axis == "x" ? 900 : 1200), KeptAs(g, "t" + axis, c.x - 400, axis == "x" ? 1000 : 1300), c.x - 200, axis == "x" ? 900 : 1200), -0.75f);
-            SharkPut(g, c, false, axis => KeptAs(g, "t" + axis, c.x - 400, axis == "x" ? 1000 : 1300), -0.55f);
-            SharkNumber(g, c, "speed", Plain(g, SharkComes, c.x - 200, 800));
-            SharkNumber(g, c, "stage", Plain(g, 1, c.x - 200, 800));
-            c.Rig(true);
-            SharkActs(g, c, "Swim");
-            c.Wait(5);
+            SharkStalks(g, c, false, null);
+            c.Wait(2.5f);
             var gone = Ask(g, KeptAs(g, "stage", c.x - 200, 900), false, 1.5f, c.x, 600);
             c.Next(gone.enter, gone.ifTrue);
             SharkNumber(g, c, "stage", Plain(g, 0, c.x - 200, 800));
             c.Rig(false);
 
-            var d = On("drags", 26000);
-            SharkPut(g, d, true, axis => KeptAs(g, "t" + axis, d.x - 400, axis == "x" ? 1000 : 1300), -0.35f);
-            SharkPut(g, d, false, axis => ShoreAt(g, axis, d.x - 500, axis == "x" ? 900 : 1200), -0.35f);
+            var d = On("drags", 60000);
+            // The player in its jaws, its head towards the island.
+            SharkPut(g, d, true, axis => Plus(g, Sum(g, KeptAs(g, "u" + axis, d.x - 700, axis == "x" ? 900 : 1200), SharkJaws, 0, d.x - 500, axis == "x" ? 900 : 1200), KeptAs(g, "t" + axis, d.x - 400, axis == "x" ? 1000 : 1300), d.x - 200, axis == "x" ? 900 : 1200), SharkHolds);
+            SharkPut(g, d, false, axis => ShoreAt(g, axis, d.x - 500, axis == "x" ? 900 : 1200), SharkHolds);
             SharkNumber(g, d, "speed", Plain(g, SharkDrags, d.x - 200, 800));
             SharkNumber(g, d, "stage", Plain(g, 2, d.x - 200, 800));
             d.Rig(true);
