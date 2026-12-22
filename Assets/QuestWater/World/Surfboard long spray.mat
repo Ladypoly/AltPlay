@@ -30,8 +30,8 @@ Material:
     m_Ints: []
     m_Floats:
     - _QWBoardLands: 0
-    - _QWBoardPace: 0.000000033408146
-    - _QWBoardTurn: 0.005125421
+    - _QWBoardPace: 0.000000025997588
+    - _QWBoardTurn: -0.0043999166
     m_Colors: []
   m_BuildTextureStacks: []
   m_AllowLocking: 1

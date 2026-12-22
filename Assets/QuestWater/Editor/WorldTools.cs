@@ -471,6 +471,7 @@ namespace QuestWater.EditorTools
             BarRoof();
             Ukulele(ColliderBake.ReadSand());
             Voyage();
+            Planes();
             Volleyball();
             Weather();
             Sounds();

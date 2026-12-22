@@ -203,7 +203,7 @@ namespace QuestWater.EditorTools
             root.gameObject.SetActive(false);
             var above = new AotList();
             var near = new AotList();
-            var airOnly = new HashSet<string> { "Rain", "Gulls that circle", "Flames", "Balls of water", "Jets of water", "Spray of the parted sea", "Drops before the eyes", AtBowl };
+            var airOnly = new HashSet<string> { "Rain", "Gulls that circle", "Flames", "Balls of water", "Jets of water", "Spray of the parted sea", "Drops before the eyes", AtBowl, PlaneName };
             bool Airs(Renderer r) => airOnly.Contains(r.transform.root.name) || r.name.EndsWith(" spray");
             foreach (var o in ground.scene.GetRootGameObjects().Where(o => o != root.gameObject))
                 foreach (var r in o.GetComponentsInChildren<Renderer>(true))

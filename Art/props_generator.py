@@ -1340,7 +1340,78 @@ def build_frost():
     solid.append(when(2, store(grid(n + 1, len(rows), lambda i, j: body(n - i, j), WHITE, False), "tint", (1, 1, 1)), *around))
     return finish(solid)
 
+# ------------------------------------------------------------------ the plane with the banner
+
+def build_plane():
+    """Kind 0: a small biplane on floats, 1: its propeller, 2: the banner behind it. Nose to +Y.
+    What flies where is told in WorldPlane.cs."""
+    P = start("Beach Plane", [("Kind", "Int", 0, 0, 2), ("Colour", "Vector", (0.85, 0.10, 0.05)), ("Second", "Vector", (0.96, 0.90, 0.76))])
+    when, solid = when_of(P["Kind"]), []
+    one_, two = P["Colour"], P["Second"]
+    dark, steel = (0.05, 0.05, 0.06), (0.45, 0.47, 0.50)
+    ahead = (-math.pi / 2, 0.0, 0.0)  # what was made upwards, forwards
+    flat = lambda thing: store(thing, "UVMap", WHITE(), "CORNER", "FLOAT2")
+    box = lambda size, at, tint, turn=None: flat(one(block(vec(*size)), at, turn, None, tint))
+    body = lambda rows, sides, at, tint, squash=1.0: one(lathe(rows, sides, WHITE, None, True, squash), at, ahead, None, tint)
+    def wing(span, chord, thick, z, y, tint, rise=0.0, tips=0.0):
+        """Round at its ends; rise: how much higher they are."""
+        n = 11
+        def at(i, j):
+            a, u = i / 8 * 2 * math.pi, j / (n - 1) * 2 - 1
+            wide = maxi(absolute(u) ** 6.0 * -1 + 1, 0.02) ** 0.5
+            return vec(u * span * 0.5, cos(a) * chord * 0.5 * wide + y, sin(a) * thick * 0.5 * wide + z + absolute(u) * rise)
+        g = grid(9, n, at, WHITE)
+        edge = more(absolute(position().xyz[0]), span * 0.5 - tips)
+        return store(g, "tint", pick(edge, vec(*tint) if isinstance(tint, tuple) else tint, two, "VECTOR"))
+    G.part("Plane")
+    hull = body([(-3.6, 0.0005), (-3.58, 0.09), (-2.6, 0.24), (-1.2, 0.44), (0.3, 0.56), (1.6, 0.56), (2.1, 0.50)], 12, (0, 0, 0), one_, 1.12)
+    nose = body([(2.1, 0.50), (2.12, 0.58), (2.7, 0.56), (2.86, 0.44), (2.86, 0.0005)], 12, (0, 0, 0), steel)
+    parts = [hull, nose, body([(-2.35, 0.292), (-2.1, 0.332), ], 12, (0, 0, 0), two, 1.12),
+             wing(8.6, 1.35, 0.16, 1.22, 0.75, one_, 0.16, 0.85), wing(7.6, 1.25, 0.15, -0.36, 0.45, one_, 0.26, 0.75),
+             wing(2.9, 0.85, 0.09, 0.10, -3.15, one_, 0.0, 0.35)]
+    fin = grid(9, 5, lambda i, j: vec(sin(i / 8 * 2 * math.pi) * 0.05, cos(i / 8 * 2 * math.pi) * (0.52 - 0.075 * j) - 3.2 - 0.07 * j, j / 4 * 1.05 + 0.05), WHITE, True, True)
+    parts += [store(fin, "tint", two), box((0.06, 0.62, 0.06), (0, -3.5, 1.1), one_)]
+    for s in (-1, 1):
+        for x, rise in ((2.9, 0.12), (0.55, 0.02)):
+            for y in (0.95, 0.25): parts.append(flat(between((x * s, y - 0.1, -0.34 + 0.07 * x), (x * s, y + 0.2, 1.2 + rise * 0.8), 0.035, two, 5)))
+        parts.append(flat(between((2.9 * s, 0.2, -0.1), (0.55 * s, 0.4, 1.2), 0.012, dark, 3)))
+        parts.append(flat(between((2.9 * s, 0.4, 1.28), (0.55 * s, 0.2, -0.3), 0.012, dark, 3)))
+        parts.append(body([(-2.3, 0.0005), (-2.25, 0.10), (-1.0, 0.27), (0.6, 0.31), (1.7, 0.24), (2.25, 0.06), (2.27, 0.0005)], 9, (0.95 * s, 0.35, -1.45), two))
+        for y in (1.2, -0.4): parts.append(flat(between((0.95 * s, y, -1.25), (0.35 * s, y - 0.15, -0.35), 0.045, steel, 5)))
+        parts.append(box((0.05, 0.8, 0.08), (0.52 * s, 1.55, 0.30), dark))
+    # the hole it sits in, and a pane against the wind
+    parts += [body([(-0.95, 0.0005), (-0.94, 0.30), (-0.2, 0.33), (-0.19, 0.0005)], 10, (0, 0, 0.42), dark, 0.75), box((0.62, 0.04, 0.32), (0, -0.02, 0.86), (0.55, 0.78, 0.85), (0.45, 0.0, 0.0))]
+    solid.append(when(0, *parts))
+    G.part("Propeller")
+    solid.append(when(1, body([(0.0, 0.17), (0.16, 0.13), (0.27, 0.0005)], 10, (0, 0, 0), two),
+        *[flat(one(block(vec(0.17, 0.05, 1.05)), (0, 0.08, 0.58 * s), (0.0, 0.0, 0.42 * s), None, (0.40, 0.22, 0.10))) for s in (-1, 1)],
+        *[box((0.18, 0.055, 0.18), (0, 0.08, 1.16 * s), (0.95, 0.62, 0.06), (0.0, 0.0, 0.42 * s)) for s in (-1, 1)]))
+    G.part("Banner")
+    long_, tall, hang = 15.0, 1.9, 0.05
+    wave = lambda y: sin(y * 0.85) * 0.22
+    cloth = lambda flip: grid(31, 2, lambda i, j: vec(wave(i / 30 * -long_), i / 30 * -long_, (j - 0.5) * tall), WHITE, True, flip)
+    fabric = [store(cloth(f), "tint", (0.98, 0.95, 0.88)) for f in (False, True)]
+    for s in (-1, 1):
+        n = G.node("GeometryNodeStringToCurves")
+        for what, value in (("String", "NO COCONUTS, PLEASE!"), ("Size", 1.2), ("Align X", "Center"), ("Align Y", "Middle")): n.inputs[what].default_value = value
+        lines = S(G.node("GeometryNodeRealizeInstances", S(n.outputs[0])).outputs[0])
+        lines = S(G.node("GeometryNodeSetSplineResolution", lines, None, 2).outputs[0])
+        f = G.node("GeometryNodeFillCurve", lines)
+        text = S(f.outputs[0])
+        px, py, _ = position().xyz
+        y = px * s - long_ / 2 - 0.1
+        text = place(text, vec(wave(y) + 0.05 * s, y, py))
+        text = store(store(text, "UVMap", WHITE(), "CORNER", "FLOAT2"), "tint", vec(*(0.85, 0.10, 0.05)) if not isinstance(one_, S) else one_)
+        fabric.append(smooth(text, False))
+        fabric += [flat(between((0, 0.02, tall / 2 * s), (0, 3.4, 0.05 * s), 0.018, dark, 3))]
+    fabric.append(flat(between((0, 0, -tall / 2 - 0.1), (0, 0, tall / 2 + 0.1), 0.045, (0.6, 0.45, 0.3), 5)))
+    solid.append(when(2, *fabric))
+    return finish(solid)
+
 PROPS = {
+    "Plane": ("Beach Plane", {"Kind": 0}),
+    "Plane propeller": ("Beach Plane", {"Kind": 1}),
+    "Plane banner": ("Beach Plane", {"Kind": 2}),
     "Chest": ("Beach Treasure", {"Kind": 0}),
     "Chest lid": ("Beach Treasure", {"Kind": 1}),
     "Gold": ("Beach Treasure", {"Kind": 2}),
@@ -1427,7 +1498,7 @@ PROPS = {
 def make_props(kinds=None):
     """kinds: only these generators and what is made with them; without it everything, the huts too."""
     if not kinds: make_all()
-    builders = {"Beach Board": build_board, "Beach Button": build_button, "Beach Bench": build_bench, "Beach Hammock": build_hammock, "Beach Jetty": build_jetty, "Beach Tool": build_tool, "Beach Toy": build_toy, "Beach Game": build_game, "Beach Nature": build_nature, "Beach Fire": build_fire, "Beach Treasure": build_treasure, **{f"Beach Reef {k}": (lambda k=k: build_reef(k)) for k in range(18)}, "Beach Frost": build_frost, "Beach Gun": build_gun}
+    builders = {"Beach Board": build_board, "Beach Button": build_button, "Beach Bench": build_bench, "Beach Hammock": build_hammock, "Beach Jetty": build_jetty, "Beach Tool": build_tool, "Beach Toy": build_toy, "Beach Game": build_game, "Beach Nature": build_nature, "Beach Fire": build_fire, "Beach Treasure": build_treasure, **{f"Beach Reef {k}": (lambda k=k: build_reef(k)) for k in range(18)}, "Beach Frost": build_frost, "Beach Plane": build_plane, "Beach Gun": build_gun}
     trees = {name: build() for name, build in builders.items() if not kinds or name in kinds}
     home = bpy.data.collections.get("Beach props") or bpy.data.collections.new("Beach props")
     if home.name not in bpy.context.scene.collection.children: bpy.context.scene.collection.children.link(home)
@@ -1436,7 +1507,7 @@ def make_props(kinds=None):
         o = bpy.data.objects.get(name)
         if not o:
             o = bpy.data.objects.new(name, bpy.data.meshes.new(name)); home.objects.link(o)
-        wide = {"Beach Board": 3.2, "Beach Bench": 2.8, "Beach Hammock": 4.6, "Beach Jetty": 3.0, "Beach Game": 5.6, "Beach Nature": 2.6, "Beach Fire": 4.2, "Beach Toy": 1.2, "Beach Gun": 3.0, "Beach Treasure": 1.1, **{f"Beach Reef {k}": 3.4 for k in range(18)}}.get(kind, 0.5)
+        wide = {"Beach Board": 3.2, "Beach Bench": 2.8, "Beach Hammock": 4.6, "Beach Jetty": 3.0, "Beach Game": 5.6, "Beach Nature": 2.6, "Beach Fire": 4.2, "Beach Toy": 1.2, "Beach Gun": 3.0, "Beach Treasure": 1.1, "Beach Plane": 16.0, **{f"Beach Reef {k}": 3.4 for k in range(18)}}.get(kind, 0.5)
         o.location = (x + wide / 2, -9, 0 if wide > 1 else 1.0)
         x += wide
         if kind not in trees: continue

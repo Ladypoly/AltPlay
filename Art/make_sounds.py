@@ -218,6 +218,20 @@ def strum(chord, notes):
     return np.fft.irfft(s, len(x)) * np.minimum(1, (len(x) - np.arange(len(x))) / (0.35 * R))
 STRUMS = sorted(set(TUNE))
 
+def plane():                                                                 # an old engine: it goes round, so every wave of it fits in whole
+    sec = 4; t = times(sec); f = 31.0; ph = 2 * np.pi * f * t; x = np.zeros(len(t))
+    for k, a in enumerate((0.5, 0.9, 1.0, 0.75, 0.8, 0.5, 0.42, 0.3, 0.26, 0.18, 0.14, 0.1), 1): x += a * np.sin(k * ph + 1.7 * k * k)
+    x *= 1 + 0.16 * np.sin(2 * np.pi * 7.75 * t) + 0.10 * np.sin(2 * np.pi * 1.25 * t)
+    return x / np.abs(x).max() + 0.10 * noise(sec, 300, 2400, 3) * (0.6 + 0.4 * np.sin(ph))
+def plane_falls():                                                           # knock, bang, an engine that coughs, and the whistle of the fall: 3.4 s, as PlaneFalls
+    own = np.random.default_rng(17); sec = 3.7; x = np.zeros(int(sec * R)); t = times(sec)
+    put(x, hit(0.3, ((410, 0.03, 1.0), (890, 0.02, 0.6), (1650, 0.01, 0.3)), 0.3), 0.0, 1.0)
+    put(x, burst(1.0, noise(1.0, 60, 2600, 3), 0.004, 0.16), 0.03, 1.3)
+    at = 0.35
+    while at < 2.6: put(x, burst(0.22, noise(0.22, 70, 900, 3), 0.004, 0.035), at, own.uniform(0.35, 0.8)); at += own.uniform(0.05, 0.14) * (1 + 0.5 * at)
+    f = 1150 - 215 * t; w = np.sin(2 * np.pi * np.cumsum(f * (1 + 0.012 * np.sin(2 * np.pi * 6 * t))) / R)
+    return x + 0.34 * (w + 0.25 * w ** 3) * np.clip((t - 0.3) / 1.2, 0, 1) * np.clip((3.45 - t) / 0.08, 0, 1)
+
 SOUNDS = {                                                                    # name: samples, peak in dB
     "Surf A": (lambda: surf(26, ((3, 1.0), (10.5, 0.7), (17, 1.1), (22.5, 0.55))), -3),
     "Surf B": (lambda: surf(35, ((2, 0.8), (9, 1.1), (15.5, 0.6), (23, 0.95), (30, 0.7))), -3),
@@ -240,11 +254,12 @@ SOUNDS = {                                                                    # 
     "Ice": (lambda: ice(), -5), "Frost": (lambda: frost(), -4), "Shatter": (lambda: shatter(), -1),
     "Below": (lambda: below(), -6), "Pearl": (lambda: pearl(), -5),
     "Plink": (lambda: plink(), -5), "Firework": (lambda: firework(), -3), "Party": (lambda: party(), -4),
+    "Plane": (lambda: plane(), -5), "Plane falls": (lambda: plane_falls(), -3),
 }
 for number, (chord, notes) in enumerate(STRUMS):
     SOUNDS[f"Uke {number:02d}"] = (lambda chord=chord, notes=notes: strum(chord, notes), -3 if notes != "." else -11)
 with open(f"{sys.argv[1]}/Ukulele.txt", "w", newline="\n") as f: f.write(" ".join(str(STRUMS.index(t)) for t in TUNE) + "\n")   # which strum each beat is
-LOOPS = {"Surf A", "Surf B", "Gulls", "Palm", "Scrape", "Sand falls", "Water pours", "Water stirs", "Rain", "Ice", "Below", "Party"}
+LOOPS = {"Surf A", "Surf B", "Gulls", "Palm", "Scrape", "Sand falls", "Water pours", "Water stirs", "Rain", "Ice", "Below", "Party", "Plane"}
 for name, (make, peak) in SOUNDS.items():
     x = make(); x = x - x.mean()
     x = np.tanh(x / np.percentile(np.abs(x), 99.9) * 0.9)                    # tames single peaks

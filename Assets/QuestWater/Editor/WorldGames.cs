@@ -258,13 +258,16 @@ namespace QuestWater.EditorTools
         /// <summary>On a nut: it lies somewhere else and nobody has it in hand. Only its own graph can ask who holds it.</summary>
         static ScriptGraphAsset ThrownGraph()
         {
-            var g = new FlowGraph { title = "Thrown", summary = "Whether this nut was thrown." };
+            var g = new FlowGraph { title = "Thrown", summary = "Whether this nut was thrown. In the pouch of a slingshot it was not, yet." };
             var held = AskWhether(g, Add(g, new HolderId(), 0, 200).isHeld, 200, 0);
             Often(g, "next thrown", 0.2f, -1200, 0).ConnectToValid(held.enter);
             var no = Keep(g, "thrown", Plain(g, 0, 700, -200), 900, -300);
             held.ifTrue.ConnectToValid(no.assign);
             var gone = Ask(g, Do(g, typeof(Vector3), "Distance", 350, 200, Kept(g, "rack", 150, 300), Of(g, typeof(Transform), "position", 150, 400)), true, 0.7f, 550, 0);
-            held.ifFalse.ConnectToValid(gone.enter);
+            var lies = Ask(g, KeptAs(g, "loaded", 250, -200), true, 0.5f, 400, -100);
+            held.ifFalse.ConnectToValid(lies.enter);
+            lies.ifTrue.ConnectToValid(no.assign);
+            lies.ifFalse.ConnectToValid(gone.enter);
             gone.ifFalse.ConnectToValid(no.assign);
             gone.ifTrue.ConnectToValid(Keep(g, "thrown", Plain(g, 1, 700, 300), 900, 200).assign);
             return SaveGraph("Nut thrown", g);

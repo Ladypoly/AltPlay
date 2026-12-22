@@ -357,6 +357,7 @@ namespace QuestWater.EditorTools
             kept.Set("had", 0f);
             kept.Set("code", 0f);
             kept.Set("awake", 1f);
+            kept.Set("shot at", -9f); // for a coconut in it, see WorldPlane.cs
             foreach (string n in new[] { "pull x", "pull z", "pull", "flies", "flies at", "along", "aside", "lean", "front", "best", "back" }) kept.Set(n, 0f);
             foreach (string n in new[] { "want", "flies from" }) kept.Set(n, Vector3.zero);
         }
@@ -556,6 +557,7 @@ namespace QuestWater.EditorTools
                 ValueOutput By(ValueOutput a, float y) { var part = Add(g, new ScalarDivide(), p.x - 150, y); a.ConnectToValid(part.dividend); Do(g, typeof(Mathf), "Max", p.x - 250, y + 100, KeptAs(g, "pull", p.x - 400, y + 100), 0.1f).ConnectToValid(part.divisor); return part.quotient; }
                 p.x += 1200;
                 Tell("pull", Do(g, typeof(Mathf), "Sqrt", p.x - 100, 900, Plus(g, Times(g, Pull("x", 900), Pull("x", 900), 1, p.x - 400, 900), Times(g, Pull("z", 1100), Pull("z", 1100), 1, p.x - 400, 1100), p.x - 200, 900)));
+                Tell("shot at", Of(g, typeof(Time), "time", p.x - 200, 900));
                 p.x += 600;
                 Tell("along", By(Plus(g, Times(g, From("x", 900), Pull("x", 1300), 1, p.x - 350, 900), Times(g, From("z", 1500), Pull("z", 1900), 1, p.x - 350, 1500), p.x - 250, 900), 900));
                 p.x += 600;
