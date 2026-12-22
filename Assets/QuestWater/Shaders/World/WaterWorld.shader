@@ -29,6 +29,7 @@ Shader "QuestWater/World/Water"
         #include "Touch.hlsl"
         #include "Orb.hlsl"
         #include "Moses.hlsl"
+        #include "Tube.hlsl"
 
         sampler2D_float _State, _Bed, _Touch, _Tiles;
         sampler2D _Foam, _Dig;
@@ -411,8 +412,111 @@ Shader "QuestWater/World/Water"
                 float keep = exp(-max(max(abs(p.x), abs(p.y)) - half_, 0.0) / 220.0);
                 sea.height *= FarKeep(p);
                 sea.slope *= keep;
+                // Out of the way of the tunnel's mesh, which lies over it.
+                float rise, u, b;
+                if (TubeHolds(p, rise, u, b) > 0.0)
+                    sea.height -= 0.8 * smoothstep(0.8, 1.8, TubeHigh(TubeNow(), dot(p, TubeRight()))) * smoothstep(-3.6, -2.0, u) * (1.0 - smoothstep(1.5, 2.6, u));
                 float breaks = AddTsunami(p, sea); // the only foam out there
+                if (at.y == 0 && _QWTsunami > 0.0) sea.height -= 9.0; // hangs down inside the seam: where the great wave crosses it, one saw the sky through
                 return float4(sea.height + SEA_LEVEL, sea.slope, breaks);
+            }
+            ENDHLSL
+        }
+        Pass
+        {
+            // The tunnel wave: two texels for each point of its mesh. Left: place, and how white it is there; below nothing: no wave.
+            // Right: which way it faces, and how far along the water's skin it lies.
+            Name "Tube"
+            HLSLPROGRAM
+            #pragma vertex CustomRenderTextureVertexShader
+            #pragma fragment Frag
+            float RestAt(float2 p)
+            {
+                [branch] if (max(abs(p.x), abs(p.y)) > 35.0) { SwellNow(); return SeaAt(p).height * FarKeep(p) + SEA_LEVEL; }
+                float4 here = tex2Dlod(_State, float4((floor((p / _Domain + 0.5) * 512.0) + 0.5) / 512.0, 0, 0));
+                return here.x + here.w;
+            }
+            // The lip of the great wave, thrown from its crest over whoever rides it; the wave itself is the sea's mesh, and this has its ends in it.
+            // b: how far it is thrown here, 0 to 1. It runs along the wave in lengths that come and go.
+            #define LIP_HALF 130.0
+            float3 GreatLip(float s, float across, out float b, out float skin)
+            {
+                float age = TsunamiAge(), crest = TSUNAMI_PACE * age - TSUNAMI_FROM;
+                b = 0.5 + 0.3 * sin(0.05 * across + 0.3 * age) + 0.12 * sin(0.13 * across - 0.45 * age); // never closed nor torn off: that looked like paper
+                b *= smoothstep(-230.0, -150.0, crest) * (1.0 - smoothstep(-8.0, 12.0, crest)) * (1.0 - smoothstep(0.75, 1.0, abs(across) / LIP_HALF));
+                float ragged = 1.0 + 0.05 * sin(0.37 * across + age), far = b * ragged;
+                float ahead, y, sinks = 1.4 * (1.0 - smoothstep(0.0, 0.2, b));
+                if (s < 0.3)
+                {
+                    float q = s / 0.3;
+                    ahead = -7.0 * (1.0 - q);
+                    y = TsunamiRise(crest + ahead, age) + 2.2 * q * q * q - 4.0 * (1.0 - q) * (1.0 - q);
+                    skin = ahead;
+                }
+                else
+                {
+                    bool over = s < 0.62;
+                    float q = over ? (s - 0.3) / 0.32 : 1.0 - (s - 0.62) / 0.3, t = far * max(q, 0.0);
+                    ahead = 11.0 * t;
+                    y = TsunamiRise(crest, age) + 2.2 + 5.0 * t - 14.5 * t * t;
+                    skin = 14.0 * far * (over ? max(q, 0.0) : 2.0 - max(q, 0.0));
+                    if (!over)
+                    {
+                        float2 way = normalize(float2(11.0, 5.0 - 29.0 * t));
+                        float2 under = float2(ahead, y) + float2(way.y, -way.x) * lerp(2.3, 0.25, saturate(q));
+                        float into = smoothstep(0.86, 1.0, s);
+                        // Its root lies deep in the wave: the solver's water stands a little lower than the formula, and one saw the sky between.
+                        ahead = lerp(under.x, -4.0, into);
+                        y = lerp(under.y, TsunamiRise(crest, age) - 9.0, into * into);
+                    }
+                }
+                skin += crest;
+                float2 p = _SwellHeading.xy * (crest + ahead) + TubeRight() * across;
+                return float3(p.x, y + SEA_LEVEL - sinks, p.y);
+            }
+            // skin: metres along it, so that what drifts on the water runs up the wall and over.
+            float3 TubePoint(TubeWave t, float s, float across, out float b, out float skin)
+            {
+                [branch] if (_QWTsunami > 0.0) return GreatLip(s, across, b, skin);
+                float high = TubeHigh(t, across), c = across + 3.1 * t.number, scale = max(high, 0.6);
+                b = TubeBreaks(t, across);
+                float2 q = TubeShape(s, b, 0.98 + 0.05 * sin(0.9 * c) + 0.03 * sin(1.9 * c + 1.0), t.rolls);
+                float crest = TubeCrest(t, across), broken = smoothstep(-0.05, 0.4, b);
+                float2 p = _SwellHeading.xy * (crest + q.x * scale) + TubeRight() * across;
+                float over = s < AT_CREST ? 0.0 : s < AT_LIP ? 1.6 * (s - AT_CREST) / (AT_LIP - AT_CREST) : s < AT_FOOT ? 1.6 + 3.1 * (s - AT_LIP) / (AT_FOOT - AT_LIP) : q.x + 3.65;
+                skin = crest + scale * (s < AT_CREST ? q.x : lerp(q.x + 0.8 * (1.0 - q.y), over, broken));
+                // At its ends it dives under the water around it, and all of it does once the solver has the white water.
+                float shows = smoothstep(0.12, 0.6, high) * smoothstep(0.0, 0.12, s) * (1.0 - smoothstep(0.90, 1.0, s)) * (1.0 - smoothstep(2.15, 2.6, b));
+                float dives = 0.02 - 0.15 * max(1.0 - smoothstep(0.0, 0.04, s), smoothstep(0.96, 1.0, s)) - 0.15 * (1.0 - smoothstep(0.05, 0.3, high));
+                return float3(p.x, lerp(RestAt(p) + dives, SEA_LEVEL + high * q.y, shows), p.y);
+            }
+            float4 Frag(v2f_customrendertexture v) : SV_Target
+            {
+                int2 at = int2(v.globalTexcoord.xy * float2(2 * (TUBE_S + 1), TUBE_L + 1));
+                bool faces = at.x > TUBE_S;
+                if (faces) at.x -= TUBE_S + 1;
+                TubeWave t = TubeNow();
+                float across = TUBE_MIDDLE + TUBE_HALF * (2.0 * at.y / TUBE_L - 1.0), s = at.x / (float)TUBE_S, b, skin;
+                float lies = TSUNAMI_PACE * TsunamiAge() - TSUNAMI_FROM;
+                bool great = _QWTsunami > 0.0 && lies > -230.0 && lies < 12.0;
+                if (great) across = LIP_HALF * (2.0 * at.y / TUBE_L - 1.0);
+                if (!great && (t.high < 0.12 || t.crest > -14.0)) return float4(0.0, 0.0, 0.0, -1.0);
+                float3 p = TubePoint(t, s, across, b, skin);
+                if (faces)
+                {
+                    const float ds = 0.4 / TUBE_S;
+                    float no, no2;
+                    float3 way = TubePoint(t, min(s + ds, 1.0), across, no, no2) - TubePoint(t, max(s - ds, 0.0), across, no, no2);
+                    float3 side = TubePoint(t, s, across + 0.3, no, no2) - TubePoint(t, s, across - 0.3, no, no2);
+                    float3 n = cross(way, side);
+                    return float4(dot(n, n) > 1e-12 ? normalize(n) : float3(0, 1, 0), skin);
+                }
+                if (great) return float4(p, 1.15 * exp(-pow((s - 0.62) / 0.05, 2.0)) + 0.6 * smoothstep(0.22, 0.6, s) * (1.0 - smoothstep(0.62, 0.72, s)));
+                // White: the edge of the lip, streaks down its back, and all of it as it falls in.
+                float lip = exp(-pow((s - AT_LIP) / 0.045, 2.0)) * smoothstep(0.05, 0.4, b);
+                float throws = smoothstep(AT_CREST - 0.04, AT_LIP, s) * (1.0 - smoothstep(AT_LIP, AT_LIP + 0.10, s)) * smoothstep(0.2, 0.9, b);
+                float falls = smoothstep(1.35, 1.9, b) * smoothstep(0.18, 0.32, s) * (1.0 - smoothstep(0.62, 0.76, s));
+                return float4(p, max(max(1.1 * lip, 0.55 * throws), 1.2 * falls));
             }
             ENDHLSL
         }

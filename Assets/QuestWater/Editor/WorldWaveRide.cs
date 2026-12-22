@@ -52,7 +52,7 @@ namespace QuestWater.EditorTools
         static void RidesTheWave(GameObject what, bool board)
         {
             Run(what, WaveRideGraph(board));
-            foreach (string name in new[] { "next wave ride", "along", "before", "place", "glide", "pace on it", "falls ahead", "up it" }) Vars(what).Set(name, 0f);
+            foreach (string name in new[] { "next wave ride", "along", "before", "place", "glide", "pace on it", "falls ahead", "up it", "tube aside", "tube high", "tube before", "tube breaks", "tube steep", "tube pull", "tube takes" }) Vars(what).Set(name, 0f);
         }
 
         static ScriptGraphAsset WaveRideGraph(bool board)
@@ -67,11 +67,15 @@ namespace QuestWater.EditorTools
             ValueOutput Forth(float x, float y) => Plus(g, Times(g, Goes("x", x - 500, y), null, SwellWay.x, x - 200, y), Times(g, Goes("z", x - 500, y + 150), null, SwellWay.y, x - 200, y + 150), x, y);
             ValueOutput Runs(float x, float y) => M("InverseLerp", x, y, 0f, 0.5f, Global(g, "_QWTsunami", x - 200, y));
 
-            // Four times a second it only looks whether there is a wave.
-            var s = new Steps(g, Often(g, "next wave ride", SurfTick, -2400, 0, slower: M("Lerp", -2500, 200, 0.25f, SurfTick, Runs(-2700, 200))), -1300);
+            // Four times a second it only looks whether there is a wave, or somebody on it.
+            var s = new Steps(g, Often(g, "next wave ride", SurfTick, -2400, 0, slower: M("Lerp", -2500, 200, 0.25f, SurfTick, M("Max", -2600, 200, Runs(-2800, 200), Sum(g, K("loose", -2900, 400), -1, 1, -2750, 400)))), -1300);
             var (wave, calm) = Fork(s, M("Max", s.x - 200, 300, Runs(s.x - 400, 300), K("borne", s.x - 400, 500)), true, 0.5f, 0);
-            Holds(calm, "own", 0, 1500);
-            if (board) Says(calm, "_QWWaveSlope", Plain(g, 0, calm.x - 200, 1700), 1500);
+            calm.x += 200;
+            var (idle, sails) = Fork(calm, K("loose", calm.x - 200, 7300), true, 0.5f, 7000);
+            Holds(idle, "own", 0, 7000);
+            if (board) Says(idle, "_QWWaveSlope", Plain(g, 0, idle.x - 200, 7200), 7000);
+            sails.x += 900;
+            RidesTheTube(g, sails, board, 9000);
             s = wave;
             s.x += 900;
             Holds(s, "along", AlongWave(g, At, s.x - 700, 300), 0);

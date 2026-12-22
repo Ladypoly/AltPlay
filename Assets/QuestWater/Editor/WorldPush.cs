@@ -183,6 +183,7 @@ namespace QuestWater.EditorTools
                 Times(g, Global(g, "_QWSetTide", 500, y + 300), null, 0.1f * by[2], 700, y + 300), 900, y), turns, 1, 1100, y), null, 1 / (float)Hour, 1200, y);
             Tell("_QWWaveD", Late(LateOne, 2400));
             Tell("_QWWaveE", Late(LateTwo, 3000));
+            TellTube(g, Tell, 600, 3900);
             // Its turn at the rim, and how much longer than by the clock it is under way from there, over the last few seconds.
             var bends = Plus(g, Global(g, "_QWWaveB", 2600, 3400), Times(g, Global(g, "_QWWaveC", 2600, 3500), null, -1.5f, 2750, 3500), 2900, 3400);
             Tell("_QWWaveRim", Plus(g, Global(g, "_QWWaveA", 2900, 3300), Times(g, bends, null, -1.5f, 3050, 3400), 3200, 3300));

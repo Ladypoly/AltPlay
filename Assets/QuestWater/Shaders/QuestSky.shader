@@ -65,7 +65,7 @@ Shader "QuestWater/Sky"
                 if (NIGHT > 0.02)
                     c += (1.0h - cover) * half(NIGHT) * 1.6h * SAMPLE_TEXTURE2D(_Clouds, sampler_Clouds, d.xz / (max(d.y, 0.0h) + 0.5) * 2.1).b * smoothstep(0.02h, 0.25h, d.y);
                 half light = 0.7h * a.g + 0.3h * b.g;
-                half3 cloud = SKY_AMBIENT * (0.85h + 0.5h * light) + SUN_COLOR * (0.04h + 0.30h * light * light + 0.16h * pow(saturate(dot(d, SUN_DIR)), 8.0h));
+                half3 cloud = SKY_AMBIENT * (0.85h + 0.5h * light) + SUN_COLOR * (0.04h + 0.30h * light * light + (0.16h + 0.7h * cover * (1.0h - cover)) * pow(saturate(dot(d, SUN_DIR)), 8.0h)); // thin rims glow before the sun
                 c = lerp(c, lerp(cloud, SKY_HORIZON, 0.45h * (1.0h - smoothstep(0.0h, 0.35h, d.y))), cover * 0.93h);
                 return half4(Tone(c), 1.0h);
             }

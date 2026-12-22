@@ -131,7 +131,9 @@ float TsunamiFoam(float along, float age)
 {
     float ahead = TsunamiAhead(along, age), crest = TsunamiCrest(along, ahead), grown = smoothstep(4.0, 12.0, age);
     float lip = smoothstep(0.72, 0.95, crest) * smoothstep(-7.0, -0.5, ahead), foot = ahead > 0.0 ? smoothstep(0.03, 0.08, crest) * (1.0 - smoothstep(0.12, 0.26, crest)) : 0.0;
-    return grown * max(lip, foot * smoothstep(-70.0, -20.0, along));
+    // Behind it the sea is laced with foam for a while.
+    float left = ahead < 0.0 ? 0.5 * smoothstep(0.0, -8.0, ahead) * exp(ahead / 30.0) : 0.0;
+    return grown * max(max(lip, foot * smoothstep(-70.0, -20.0, along)), left);
 }
 // Adds it to the sea at xz. Returns how much of its foam is there, 0 to 1.
 float AddTsunami(float2 xz, inout SeaSample o)

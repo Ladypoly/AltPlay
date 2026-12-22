@@ -88,7 +88,11 @@ Shader "QuestWater/World/Prop"
                 o.color = v.color;
                 #ifdef BAKED
                 o.color.rgb *= WEATHER_TINT;
-                if (NIGHT > 0.02) o.color.rgb += 0.3h * FireLight(ws, normalize(half3(FIRE_AT - ws))); // which way it faces is not known any more
+                half3 fire = NIGHT > 0.02 ? 0.3h * FireLight(ws, normalize(half3(FIRE_AT - ws))) : half3(0, 0, 0); // which way it faces is not known any more
+                #ifdef SWAY
+                fire *= saturate(2.2h * v.color.rgb); // plants have their own colour in the points
+                #endif
+                o.color.rgb += fire;
                 #endif
                 #ifdef POSTS
                 // a: the post's row in the map, plus one. Read here, not for every pixel: the wet line is smooth.

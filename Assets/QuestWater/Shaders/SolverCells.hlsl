@@ -127,6 +127,19 @@ float4 ContinuityCell(int2 i)
         }
     }
 #endif
+#ifdef QW_WORLD
+    // A wave that breaks into a tunnel, see Tube.hlsl: carried as told until it falls in, then its white water runs on by itself.
+    {
+        float rise, u, b, holds = TubeHolds(CellPosition(i), rise, u, b);
+        if (holds > 0.0)
+        {
+            float deep = max(SEA_LEVEL + rise - s.w, 0.0), f = holds * (1.0 - exp(-60.0 * _Dt));
+            s.x = lerp(s.x, deep, f);
+            s.yz = lerp(s.yz, _SwellHeading.xy * TUBE_PACE * saturate(TubeNow().rolls / 0.36) * rise / max(deep, 0.4), f * smoothstep(0.05, 0.4, deep));
+        }
+        s.yz *= exp(-_Dt * TubeSpends(CellPosition(i)));
+    }
+#endif
     // The rim follows the swell and swallows outgoing waves.
     const float rim = 6.0;
     float2 p = CellPosition(i);
@@ -184,6 +197,9 @@ void SurfaceCell(int2 i, out float4 foamOut, out float4 surfOut)
         great = h > DRY ? TsunamiFoam(dot(here, _SwellHeading.xy), TsunamiAge()) : 0.0;
         breaking = max(0.12 * breaking, great);
     }
+    float rolls, tubeU, tubeB, calms = TubeHolds(CellPosition(i), rolls, tubeU, tubeB);
+    calms *= 1.0 - smoothstep(1.4, 1.8, tubeB); // the wall inside a tunnel is steep, but water
+    breaking = max(breaking * (1.0 - calms), h > DRY && tubeB > 0.0 ? TubeFoam(tubeU, tubeB) : 0.0);
 #endif
     float into = max(max(W.y, 0.0) * smoothstep(0.02, 0.10, E.w - z), max(-C.y, 0.0) * smoothstep(0.02, 0.10, W.w - z))
                + max(max(N.z, 0.0) * smoothstep(0.02, 0.10, S.w - z), max(-C.z, 0.0) * smoothstep(0.02, 0.10, N.w - z));
@@ -192,6 +208,8 @@ void SurfaceCell(int2 i, out float4 foamOut, out float4 surfOut)
 
 #ifdef QW_WORLD
     // Beside a post of the jetty, the only thing that stands so high out of the water, running water turns to foam.
+    slam *= 1.0 - calms;
+    tip *= 1.0 - calms;
     float4 tall = float4(E.w, W.w, S.w, N.w) - z;
     float post = max(max(tall.x, tall.y), max(tall.z, tall.w)) > 1.5 ? smoothstep(0.2, 1.0, speed) * smoothstep(0.02, 0.08, h) : 0.0;
 #else
@@ -205,6 +223,7 @@ void SurfaceCell(int2 i, out float4 foamOut, out float4 surfOut)
 #ifdef QW_WORLD
     // All of the flood runs fast: it would be one white sheet. The water has to show through, only the crest is white.
     float most = _QWTsunami > 0.0 ? 0.42 + 1.1 * great : 2.0;
+    if (rolls > 0.05 && tubeB > 0.5) most = 0.3 + 1.0 * breaking; // white where the wave rolls, laced behind it
     if (_QWTsunami > 0.0) { slam *= 0.35; tip *= 0.6; f.x *= exp(-0.5 * _FrameDt); }
 #else
     const float most = 2.0;
@@ -214,6 +233,9 @@ void SurfaceCell(int2 i, out float4 foamOut, out float4 surfOut)
     float pace = lerp(2.2, 1.0, smoothstep(0.0, 0.05, h));
     f.x = min(f.x, max(most, 0.97 * FoamAt(back).x));
     f.x = max(f.x * exp(-_FrameDt * pace * (0.11 + 0.45 * f.x)) - 0.012 * _FrameDt, 0.0);
+#ifdef QW_WORLD
+    f.x = max(f.x, 1.6 * great); // at once, as out at sea: the great wave comes in over the rim
+#endif
     f.z = min(f.z, 1.0) * exp(-_FrameDt / lerp(1.2, 5.0, smoothstep(0.02, 0.5, h)));
 #ifdef QW_WORLD
     // Dries in bites, one frame in eight: at 16 bits the small steps of every frame can get lost, and the sand would stay dark.
@@ -230,6 +252,9 @@ void SurfaceCell(int2 i, out float4 foamOut, out float4 surfOut)
     // None at the rim: the far sea has no foam, and what gathered in the last cells stood there as a white line.
     float2 place = CellPosition(i);
     float inside = smoothstep(1.0, 6.0, 0.5 * _Domain - max(abs(place.x), abs(place.y)));
+#ifdef QW_WORLD
+    if (_QWTsunami > 0.0) inside = max(inside, saturate(2.0 * great)); // but the great wave's runs on across it
+#endif
     f.xz = min(f.xz, float2(2.0, 1.0) * inside);
     f.w *= inside;
 

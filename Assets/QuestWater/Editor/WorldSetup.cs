@@ -178,6 +178,7 @@ void SwellNow()
             // A texel for each point of the far sea's mesh, see BuildScene; in the last row how high the water stands at this player's head.
             var swell = Map("FarSwell", flowing, 4 * 64, 36 + 3, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Point, true, null, 6); // it keeps whether the player is under water
             Wire(swell, ("_State", water));
+            TubeMap(water);
             var stones = Map("Stones", flowing, 64, Stones.Length, GraphicsFormat.R32G32_SFloat, FilterMode.Point, true, null, 4);
             Wire(stones, ("_State", water));
             var drops = Map("Drops", flowing, DropCount, 2, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Point, true, null, 5);
@@ -283,6 +284,8 @@ void SwellNow()
             var root = new GameObject("Beach").transform;
             BeachPatches(root, beach);
             Draw(root, "Far sea", Put(BeachMeshes.FarSea(WaterSim.Domain / 2, 64, 36, 2500), $"{Folder}/Meshes/Far sea.asset"), far);
+
+            Tube(root, surface, foam, sand, dig);
 
             ColliderBake.AddTo(scene);
             for (int i = 0; i < QuestBeach.Rocks.Length; i++)

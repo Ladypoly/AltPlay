@@ -740,20 +740,25 @@ def build_nature():
     """Kind 0: dune grass, 1: broad-leaved plant, 2: shell, 3: starfish, 4: driftwood along X, 5: island far away, its radius 1, 6: sand of an island to walk on, 7: a mountain in the sea to climb, metres."""
     P = start("Beach Nature", [("Kind", "Int", 0, 0, 7), ("Colour", "Vector", (0.9, 0.55, 0.42))])
     when, seed, solid, sheets = when_of(P["Kind"]), P["Seed"], [], []
-    def leaves(n, blade, spread, lean, size, low, high_):
+    def leaves(n, blade, spread, lean, size, low, high_, veins=None):
         g = points(n, vec(dice(-spread, spread, seed + 1), dice(-spread, spread, seed + 2), -0.04))
         whole = instances(g, blade, euler(dice(lean, 0.0, seed + 3), 0.0, (index() + dice(0.0, 0.9, seed + 4)) / n * 2 * math.pi), vec(1, 1, 1) * dice(size[0], size[1], seed + 5), shade(seed + 6, 0.75, 1.15))
         _, _, z = position().xyz
         up = mini(maxi(z / 0.6, 0.0), 1.0)
-        return store(whole, "tint", named("tint") * (vec(*low) * (1 - up) + vec(*high_) * up))
+        return store(whole, "tint", named("tint") * (vec(*low) * (1 - up) + vec(*high_) * up) * (veins() if veins else 1.0))
     G.part("Grass")
     sheets.append(when(0, leaves(17, grid(2, 5, lambda i, j: vec((i - 0.5) * 0.024 * (1 - (j / 4) ** 2 * 0.97), 0.42 * (j / 4) ** 2, 0.78 * j / 4 * (1 - 0.28 * j / 4)), WHITE), 0.09, -0.45, (0.55, 1.1), (0.26, 0.23, 0.09), (0.36, 0.42, 0.12))))
     G.part("Plant")
     def broad(i, j):
         v = j / 4
-        w = 0.085 * sin(mini(v * 0.9 + 0.1, 1.0) * math.pi) ** 0.7
-        return vec((i - 1) * w, 0.40 * v, 0.40 * v * (1.25 - 0.85 * v) + absolute(i - 1) * 0.022)
-    sheets.append(when(1, leaves(16, grid(3, 5, broad, WHITE), 0.07, -0.25, (0.65, 1.25), (0.05, 0.13, 0.04), (0.16, 0.36, 0.08))))
+        w = 0.047 * sin(mini(v * 0.88 + 0.12, 1.0) * math.pi) ** 0.62
+        side = absolute(i - 2) * (1 - v * v * v) # one point at the tip
+        return vec((i - 2) * w, 0.42 * v - 0.012 * side, 0.40 * v * (1.28 - 0.92 * v) + side * (0.017 - 0.010 * side) + 0.007 * side * sin(j * 2.6 + i * 1.7))
+    def veins(): # a pale rib along the middle, side veins as bands from light to dark, a yellowish tip
+        i = named("ki", "FLOAT"); j = named("k", "FLOAT") - i * 5
+        rib, half_, tip = maxi(1 - absolute(i - 2), 0.0), maxi(1 - absolute(absolute(i - 2) - 1), 0.0), maxi(j - 3, 0.0)
+        return vec(1, 1, 1) * (0.92 + 0.30 * half_ * sin(j * math.pi + 0.5 * math.pi)) + vec(1.5, 0.8, 1.0) * rib * (1 - 0.6 * tip) + vec(0.45, 0.10, 0.0) * tip
+    sheets.append(when(1, leaves(13, grid(5, 5, broad, WHITE), 0.07, -0.25, (0.7, 1.3), (0.035, 0.105, 0.03), (0.15, 0.35, 0.075), veins)))
     G.part("Shell")
     def fan(i, j):
         a, v = (i / 12 - 0.5) * 2.2, j / 4

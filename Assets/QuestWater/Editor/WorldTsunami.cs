@@ -87,6 +87,10 @@ namespace QuestWater.EditorTools
             ValueOutput Clock(float x, float y) => Global(g, "_QWClock", x, y);
             // Another player's clock may be a little ahead: then it is some seconds before the start, not an hour after it.
             ValueOutput Age(float x, float y) => Sum(g, Do(g, typeof(Mathf), "Repeat", x, y, Sum(g, Less(g, Clock(x - 400, y), KeptAs(g, "code", x - 400, y + 100), x - 200, y), 1, 60, x - 100, y), (float)Hour), 1, -60, x + 100, y);
+            // What the shaders were told outlives a visit: who left in the middle of a wave must not come back into it.
+            var fresh = new Steps(g, Add(g, new Start(), -1200, -1500).trigger, -900);
+            foreach (string name in new[] { "_QWTsunami", "_QWFlood", "_QWSurge" }) Says(fresh, name, Plain(g, 0, fresh.x - 200, -1300), -1500);
+
             // By hand here, or by the word of another player. One at a time.
             var asked = Add(g, new CustomEvent(), -1200, 0);
             asked.name.SetDefaultValue("loose");

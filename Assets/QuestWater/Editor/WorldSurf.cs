@@ -395,7 +395,7 @@ namespace QuestWater.EditorTools
             // Down the face of the wave, where waves break. Further out nothing pulls at it: there it goes where it is steered.
             s.x += 3400;
             var falls = Do(g, typeof(Mathf), "Clamp", s.x - 300, 300, Times(g, Slope(g, Place("z", s.x - 3500, 300), s.x - 3200, 300), null, -9.8f * SurfPull, s.x - 400, 300), -3f, 12f);
-            Hold("pull", Times(g, falls, InSurf(g, Place("x", s.x - 2300, 1500), Place("z", s.x - 2300, 1800), 2, s.x - 2000, 1500), 1, s.x - 150, 300));
+            Hold("pull", Plus(g, Times(g, falls, InSurf(g, Place("x", s.x - 2300, 1500), Place("z", s.x - 2300, 1800), 2, s.x - 2000, 1500), 1, s.x - 250, 300), KeptAs(g, "tube pull", s.x - 250, 500), s.x - 100, 300));
             // On sand, where it bites three times as hard, only half as fast.
             // Paddled ahead, or braked and backwards; a wave may be faster than that. The fin holds it against going sideways.
             s.x += 900;
@@ -406,7 +406,7 @@ namespace QuestWater.EditorTools
             var down = Times(g, KeptAs(g, "pull", s.x - 800, 300), Way("forward", "z", s.x - 900, 400), 1, s.x - 600, 300);
             var gains = Times(g, Plus(g, Plus(g, down, paddles, s.x - 400, 300), Times(g, KeptAs(g, "ahead", s.x - 800, 800), Sum(g, KeptAs(g, "tuck", s.x - 1000, 900), 0.1f, -0.2f, s.x - 800, 900), 1, s.x - 600, 800), s.x - 250, 300), Down(1500), SurfTick, s.x - 100, 300);
             // The fin holds it, and turns what would slip away into way ahead, as much as keeps the speed: carving costs next to none.
-            var slips = Times(g, KeptAs(g, "aside", s.x - 800, 1000), Down(1700), -5.5f * SurfTick, s.x - 600, 1000);
+            var slips = Times(g, Times(g, KeptAs(g, "aside", s.x - 900, 1000), Sum(g, KeptAs(g, "tube takes", s.x - 1000, 1150), -0.9f, 1, s.x - 850, 1150), 1, s.x - 700, 1000), Down(1700), -5.5f * SurfTick, s.x - 600, 1000);
             var held = Add(g, new ScalarDivide(), s.x - 450, 2100);
             KeptAs(g, "aside", s.x - 700, 2100).ConnectToValid(held.dividend);
             Do(g, typeof(Mathf), "Max", s.x - 600, 2200, KeptAs(g, "ahead", s.x - 800, 2200), 3f).ConnectToValid(held.divisor);
