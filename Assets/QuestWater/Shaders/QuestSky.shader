@@ -59,7 +59,7 @@ Shader "QuestWater/Sky"
                 float2 up = d.xz / (max(d.y, 0.0h) + 0.14), drift = fmod(_Time.y, 4000.0) * float2(0.00075, 0.0005);
                 half2 a = SAMPLE_TEXTURE2D(_Clouds, sampler_Clouds, up * 0.11 + drift).rg, b = SAMPLE_TEXTURE2D(_Clouds, sampler_Clouds, up * 0.29 + drift * 2.0).rg;
                 half thick = 0.72h * a.r + 0.28h * b.r;
-                half clear = half(WeatherMix(0.53, 0.50, 0.22, 0.08, 0.60).x);
+                half clear = half(WeatherMix(0.53, 0.50, 0.22, 0.08, 0.60));
                 half cover = smoothstep(clear, clear + 0.22h, thick) * smoothstep(0.015h, 0.13h, d.y);
                 UNITY_BRANCH
                 if (NIGHT > 0.02)

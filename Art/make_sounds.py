@@ -153,6 +153,39 @@ def pearl():                                                                 # a
     for k, f in enumerate((587.33, 880.0, 1174.66, 1760.0)): put(x, hit(1.9, ((f, 0.5, 1.0), (f * 2.01, 0.25, 0.35), (f * 2.76, 0.10, 0.2)), 0.0), 0.08 + 0.10 * k, 0.5)
     return x
 
+# The ukulele: plucked strings after Karplus and Strong. One strum of a player is one beat of "Aloha 'Oe" (Liliuokalani, 1878; the
+# chorus, in G), so an even hand plays it right. Beats without a note of the tune get a soft strum of the chord.
+NOTE = {"D4": 293.66, "E4": 329.63, "F#4": 369.99, "G4": 392.0, "A4": 440.0, "B4": 493.88, "C5": 523.25, "C4": 261.63, "C#4": 277.18}
+CHORD = {"C": ("G4", "C4", "E4", "C5"), "G": ("G4", "D4", "G4", "B4"), "D7": ("A4", "C4", "F#4", "A4"), "A7": ("G4", "C#4", "E4", "A4")}
+TUNE = [("", "D4")]                                                          # chord, notes; "/" puts a note on the second half of the beat
+for bar in ("C:E4 . G4 .", "C:C5 . . E4", "G:D4 . G4 .", "G:B4 . . G4/G4", "D7:F#4 ./E4 F#4 G4", "D7:F#4 A4 B4 C5", "G:B4 . . .", "G:G4 . . D4",
+            "C:E4 . G4 .", "C:C5 . . E4", "G:D4 . G4 .", "G:B4 . . G4", "D7:F#4 . . G4", "D7:B4 A4 . F#4", "G:G4 . . ."):
+    c, notes = bar.split(":"); TUNE += [(c + ("" if i % 2 == 0 else "'"), n) for i, n in enumerate(notes.split())]
+TUNE += [("A7", "A4"), ("A7'", "."), ("D7", "A4"), ("D7'", "."), ("G", "B4"), ("G'", "."), ("G", "G4")]   # the island's own way to end a song
+_strings = {}
+def string(f, sec=1.9, soft=0.18, ring=1.5):
+    """One nylon string, plucked a fifth of its length from the bridge."""
+    if f not in _strings:
+        n, d = int(sec * R), R / f - soft; i = int(d); part = d - i; g = 10 ** (-3 / (f * ring))
+        t = np.arange(i + 2) / d; pluck = sum(np.sin(0.22 * np.pi * k) / k ** 1.15 * np.sin(2 * np.pi * k * t) for k in range(1, 24))
+        pluck += 0.10 * np.convolve(np.random.default_rng(int(f)).uniform(-1, 1, i + 2), (0.25, 0.5, 0.25), "same"); pluck -= pluck.mean()   # the finger's own noise
+        y = [0.0] * n; y[:i + 2] = pluck.tolist(); last = 0.0
+        for k in range(i + 2, n):
+            r = (1 - part) * y[k - i] + part * y[k - i - 1]; y[k] = g * ((1 - soft) * r + soft * last); last = r
+        y = np.array(y); _strings[f] = y / np.abs(y).max()
+    return _strings[f]
+def strum(chord, notes):
+    up = chord.endswith("'"); chord = chord.rstrip("'"); x = np.zeros(int(2.3 * R)); first, _, second = notes.partition("/")
+    strings = list(CHORD.get(chord, ()))
+    if first in NOTE: strings = [s for s in strings[:-1] if NOTE[s] < NOTE[first] or s == strings[0]]      # the tune stays on top
+    for k, s in enumerate(reversed(strings) if up else strings): put(x, string(NOTE[s]), 0.004 + 0.017 * k, 0.42 if first in NOTE else 0.5 - 0.06 * k)
+    if first in NOTE: put(x, string(NOTE[first]), 0.004 + 0.017 * len(strings), 1.0)
+    if second: put(x, string(NOTE[second]), 0.004 + 0.33, 0.9)
+    s = np.fft.rfft(x); f = np.fft.rfftfreq(len(x), 1 / R)                    # the small body: rings low, no bass below it, little on top
+    s *= (0.35 + 1.5 / (1 + ((f - 330) / 160) ** 2) + 0.3 / (1 + ((f - 1100) / 300) ** 2)) / (1 + (150 / np.maximum(f, 1)) ** 4) / (1 + (f / 4200) ** 4)
+    return np.fft.irfft(s, len(x)) * np.minimum(1, (len(x) - np.arange(len(x))) / (0.35 * R))
+STRUMS = sorted(set(TUNE))
+
 SOUNDS = {                                                                    # name: samples, peak in dB
     "Surf A": (lambda: surf(26, ((3, 1.0), (10.5, 0.7), (17, 1.1), (22.5, 0.55))), -3),
     "Surf B": (lambda: surf(35, ((2, 0.8), (9, 1.1), (15.5, 0.6), (23, 0.95), (30, 0.7))), -3),
@@ -175,6 +208,9 @@ SOUNDS = {                                                                    # 
     "Ice": (lambda: ice(), -5), "Frost": (lambda: frost(), -4), "Shatter": (lambda: shatter(), -1),
     "Below": (lambda: below(), -6), "Pearl": (lambda: pearl(), -5),
 }
+for number, (chord, notes) in enumerate(STRUMS):
+    SOUNDS[f"Uke {number:02d}"] = (lambda chord=chord, notes=notes: strum(chord, notes), -3 if notes != "." else -11)
+with open(f"{sys.argv[1]}/Ukulele.txt", "w", newline="\n") as f: f.write(" ".join(str(STRUMS.index(t)) for t in TUNE) + "\n")   # which strum each beat is
 LOOPS = {"Surf A", "Surf B", "Gulls", "Palm", "Scrape", "Sand falls", "Water pours", "Water stirs", "Rain", "Ice", "Below"}
 for name, (make, peak) in SOUNDS.items():
     x = make(); x = x - x.mean()

@@ -337,8 +337,7 @@ namespace QuestWater.EditorTools
             kept.Set("plain", 0f);
             AotList Listed(IEnumerable<object> things) { var all = new AotList(); foreach (object o in things) all.Add(o); return all; }
             var every = UnityEngine.Object.FindObjectsByType<MeshRenderer>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
-            kept.Set("finer", Listed(every.Where(r => r.name == "What grows here" || r.name.StartsWith("Plants ") || r.name == "Gulls that circle").Select(r => r.gameObject).Append(beach.Find("Fine").gameObject)));
-            kept.Set("coarser", Listed(new[] { beach.Find("Coarse").gameObject }));
+            kept.Set("finer", Listed(every.Where(r => r.name == "What grows here" || r.name.StartsWith("Plants ") || r.name == "Gulls that circle").Select(r => r.gameObject)));
             kept.Set("levels", Listed(UnityEngine.Object.FindObjectsByType<LODGroup>(FindObjectsInactive.Exclude, FindObjectsSortMode.None).Where(l => l.lodCount > 1)));
             Run(row, DetailGraph());
             kept.Set("next patch", 0f);
@@ -385,7 +384,7 @@ namespace QuestWater.EditorTools
                     s.Next(each.enter, each.exit);
                     return each;
                 }
-                foreach (var (list, on) in new[] { ("finer", !plain), ("coarser", plain) })
+                foreach (var (list, on) in new[] { ("finer", !plain) })
                 {
                     var each = Each(list);
                     var show = Call(g, typeof(GameObject), "SetActive", s.x, y - 300, each.currentItem, on);

@@ -16,6 +16,7 @@ Shader "QuestWater/World/Drops"
             #pragma multi_compile_instancing
             #pragma multi_compile_fragment _ _FOVEATED_RENDERING_NON_UNIFORM_RASTER
             #include "../QuestLook.hlsl"
+            #include "Under.hlsl"
             TEXTURE2D_FLOAT(_Drops);
             struct Attributes { float3 pos : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Varyings { float4 cs : SV_POSITION; half3 colour : TEXCOORD0; UNITY_VERTEX_OUTPUT_STEREO };
@@ -33,6 +34,7 @@ Shader "QuestWater/World/Drops"
                 float size = at.w > 0.0 ? lerp(0.004, 0.011, frac(slot * 0.618)) * saturate(at.w * 8.0) : 0.0;
                 bool sand = slot >= 192 && slot < 256;
                 if (slot >= 192) size *= slot < 288 ? 1.5 : slot < 352 ? 2.4 : 1.5;
+                if (!sand && UnderWater() > 0.0) size = 0.0; // seen from below they looked like crystals in the water
                 o.cs = TransformWorldToHClip(at.xyz + (side * v.pos.x + along * v.pos.y * (1.0 + 0.5 * pace)) * size);
                 o.colour = (sand ? half3(0.60, 0.47, 0.32) * (SUN_COLOR * 0.4h + SKY_AMBIENT) : SKY_AMBIENT * 1.5h + SUN_COLOR * 0.25h) * half(0.75 + 0.25 * v.pos.y);
                 return o;

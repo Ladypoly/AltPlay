@@ -25,7 +25,7 @@ The world contains no C# at runtime. Everything runs as Visual Scripting graphs 
 
 These files are used by the world but are not in this repository, because their licences are not confirmed. Without them the matching objects are missing and the world cannot be rebuilt from the editor code:
 
-- `Props/Shark.*`, `Props/Tentacle.*`, `Props/Cocktail*`, `Props/Firewood.fbx`, and the meshes and animation made from them
+- `Props/Shark.*`, `Props/Tentacle.*`, `Props/Cocktail*`, `Props/Firewood.fbx`, `Props/Ukulele.*`, and the meshes and animation made from them
 - `Sounds/Gull 1.wav` to `Gull 3.wav`
 
 ## Credits

@@ -72,24 +72,38 @@ namespace QuestWater.EditorTools
             return SaveGraph("Sound " + what.ToLower() + " weather", g);
         }
 
-        // The same light as in QuestLook.hlsl, for avatars: sun, sunset, clouds, storm, night.
+        // The light on avatars: sun, sunset, clouds, storm, night.
         static readonly Color[] SunOn = { new(1.6f, 1.44f, 1.22f), new(1.55f, 0.78f, 0.36f), new(0.5f, 0.51f, 0.52f), new(0.2f, 0.22f, 0.24f), new(0.13f, 0.18f, 0.29f) },
             SkyOn = { new(0.58f, 0.65f, 0.74f), new(0.55f, 0.46f, 0.55f), new(0.62f, 0.65f, 0.68f), new(0.40f, 0.43f, 0.47f), new(0.16f, 0.2f, 0.3f) };
+
+        // And the light that all shaders of the world draw with, in the same order: TOLD in QuestLook.hlsl. Its sunny ones also stand there and in WorldLight.cs.
+        static readonly (string name, Vector4[] of)[] Lights =
+        {
+            ("_QWSun", new Vector4[] { new(2.9f, 2.5f, 1.95f, 1), new(2.7f, 1.2f, 0.45f, 1), new(0.75f, 0.77f, 0.78f, 1), new(0.28f, 0.31f, 0.34f, 1), new(0.16f, 0.22f, 0.36f, 1) }),
+            ("_QWAmbient", new Vector4[] { new(0.30f, 0.40f, 0.54f, 1), new(0.34f, 0.26f, 0.36f, 1), new(0.44f, 0.48f, 0.53f, 1), new(0.20f, 0.235f, 0.27f, 1), new(0.06f, 0.09f, 0.17f, 1) }),
+            ("_QWHorizon", new Vector4[] { new(0.46f, 0.66f, 0.80f, 1), new(1.10f, 0.44f, 0.17f, 1), new(0.55f, 0.60f, 0.64f, 1), new(0.22f, 0.26f, 0.29f, 1), new(0.05f, 0.085f, 0.15f, 1) }),
+            ("_QWZenith", new Vector4[] { new(0.035f, 0.20f, 0.56f, 1), new(0.09f, 0.13f, 0.42f, 1), new(0.33f, 0.38f, 0.44f, 1), new(0.09f, 0.11f, 0.135f, 1), new(0.006f, 0.012f, 0.04f, 1) }),
+            ("_QWSide", new Vector4[] { new(0.10f, 0.045f, -0.01f, 1), new(0.42f, 0.03f, -0.09f, 1), new(0.03f, 0.03f, 0.02f, 1), new(0, 0, 0, 1), new(0.012f, 0.018f, 0.03f, 1) }),
+        };
 
         static ScriptGraphAsset DaylightGraph()
         {
             var g = new FlowGraph { title = "Daylight", summary = "The light on avatars follows the weather and the night." };
             var s = new Steps(g, Often(g, "next light", 0.12f, -1500, 600), 0);
-            void Shine(Type type, string member, Color[] of)
+            ValueOutput Now<T>(T[] of)
             {
                 object Mix(string weather, float y)
                 {
                     object mixed = of[0];
                     for (int k = 1; k < of.Length; k++)
-                        mixed = Do(g, typeof(Color), "Lerp", s.x + 100, y + 200 * k, mixed, of[k], Sum(g, Global(g, weather, s.x - 300, y + 200 * k), 1, 1 - k, s.x - 100, y + 200 * k));
+                        mixed = Do(g, typeof(T), "Lerp", s.x + 100, y + 200 * k, mixed, of[k], Sum(g, Global(g, weather, s.x - 300, y + 200 * k), 1, 1 - k, s.x - 100, y + 200 * k));
                     return mixed;
                 }
-                var mix = Do(g, typeof(Color), "Lerp", s.x + 300, 700, Do(g, typeof(Color), "Lerp", s.x + 200, 700, Mix(Forecast, 700), Mix("_QWWeatherWas", 2000), Global(g, "_QWWeatherOld", s.x, 3300)), of[^1], Global(g, "_QWNight", s.x, 3400));
+                return Do(g, typeof(T), "Lerp", s.x + 300, 700, Do(g, typeof(T), "Lerp", s.x + 200, 700, Mix(Forecast, 700), Mix("_QWWeatherWas", 2000), Global(g, "_QWWeatherOld", s.x, 3300)), of[^1], Global(g, "_QWNight", s.x, 3400));
+            }
+            void Shine(Type type, string member, Color[] of)
+            {
+                var mix = Now(of);
                 s.x += 400;
                 var set = Add(g, new SetMember(new Member(type, member)), s.x, 600);
                 mix.ConnectToValid(set.input);
@@ -98,6 +112,16 @@ namespace QuestWater.EditorTools
             }
             Shine(typeof(Light), "color", SunOn);
             Shine(typeof(RenderSettings), "ambientLight", SkyOn);
+            foreach (var (name, of) in Lights)
+            {
+                var mix = Now(of);
+                s.x += 400;
+                var set = SetGlobal(g, "SetGlobalVector", typeof(Vector4), s.x, 600);
+                Give(set, 0, name);
+                mix.ConnectToValid(set.inputParameters[1]);
+                s.Next(set.enter, set.exit);
+                s.x += 400;
+            }
             return SaveGraph("Daylight", g);
         }
 

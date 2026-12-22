@@ -30,7 +30,8 @@
 
 // Which of them are near a tile: eight to a channel, as a Quest reads these numbers at 16 bits and more would not fit.
 float4 PackNear(uint near) { return float4(near & 255u, (near >> 8) & 255u, (near >> 16) & 255u, near >> 24); }
-uint UnpackNear(float4 t) { uint4 n = (uint4)(t + 0.5); return n.x | (n.y << 8) | (n.z << 16) | (n.w << 24); }
+// Its first number has 256 more where the water wand lifts or drops water: so a tile of zeros has nothing at all.
+uint UnpackNear(float4 t) { uint4 n = (uint4)(t + 0.5) & 255u; return n.x | (n.y << 8) | (n.z << 16) | (n.w << 24); }
 
 #define DROPS 448 // 64 for each hand, 64 for bodies, 32 each for shovel, sand pail and water pail, 64 for the water wand, 96 for the jetty's posts
 

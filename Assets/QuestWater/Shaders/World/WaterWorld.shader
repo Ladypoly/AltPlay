@@ -10,6 +10,9 @@ Shader "QuestWater/World/Water"
         [NoScaleOffset] _Dig("Sand added or taken", 2D) = "black" {}
         [NoScaleOffset] _Touch("Touch", 2D) = "black" {}
         [NoScaleOffset] _Tiles("Tiles", 2D) = "black" {}
+        [NoScaleOffset] _Curls("Waves that curl over", 2D) = "black" {}
+        [NoScaleOffset] _Swell("The swell now", 2D) = "black" {}
+        [NoScaleOffset] _Rim("The swell at the rim", 2D) = "black" {}
         [NoScaleOffset] _Orb("Water on the wand", 2D) = "black" {}
         _Roof("Dry in the rain: middle and radius", Vector) = (0, 0, 0, 0)
     }
@@ -29,11 +32,25 @@ Shader "QuestWater/World/Water"
         #include "Touch.hlsl"
         #include "Orb.hlsl"
         #include "Moses.hlsl"
+        #define CURLS _Curls
         #include "Tube.hlsl"
 
         sampler2D_float _State, _Bed, _Touch, _Tiles;
         sampler2D _Foam, _Dig;
         #define _Domain 72.0
+        #define RIM 6.0 // metres
+        #define SEA_AT_RIM(p) tex2Dlod(_Rim, float4((p) / _Domain + 0.5, 0, 0))
+        // The waves that make up the swell now, worked out once a frame by the pass "Swell now". Each cell of the rim did it for itself out of a table
+        // of sixty: on a Quest that took longer than the waves themselves.
+        sampler2D_float _Swell, _Rim;
+        void SwellRead()
+        {
+            [unroll] for (int i = 0; i < SWELL_COUNT; i++)
+            {
+                _SwellWave[i] = tex2Dlod(_Swell, float4((i + 0.5) / SWELL_COUNT, 0.25, 0, 0));
+                _SwellAmp[i] = tex2Dlod(_Swell, float4((i + 0.5) / SWELL_COUNT, 0.75, 0, 0));
+            }
+        }
         float4 _Roof;
         static int _N;
         static float _Dx, _Dt, _FrameDt;
@@ -51,7 +68,7 @@ Shader "QuestWater/World/Water"
         float DugAt(int2 i)
         {
             float2 uv = DigUV(CellPosition(i));
-            if (any(abs(uv - 0.5) > 0.5)) return 0.0;
+            [branch] if (any(abs(uv - 0.5) > 0.5)) return 0.0;
             // Four soft reads cover the cell's 14 cm.
             const float e = 0.035 / DIG_SIDE;
             return 0.25 * (tex2Dlod(_Dig, float4(uv + float2(e, e), 0, 0)).x + tex2Dlod(_Dig, float4(uv + float2(-e, e), 0, 0)).x
@@ -65,7 +82,7 @@ Shader "QuestWater/World/Water"
             return b.y > b.x + 0.001 ? max(b.y, sand) : sand;
         }
 
-        uint Near(float2 p) { return UnpackNear(tex2Dlod(_Tiles, float4(p / _Domain + 0.5, 0, 0))); }
+        float4 Tile(float2 p) { return tex2Dlod(_Tiles, float4(p / _Domain + 0.5, 0, 0)); }
         float4 TouchRow(int k, float row) { return tex2Dlod(_Touch, float4((k + 0.5) / TOUCH_WIDE, (row + 0.5) / 2.0, 0, 0)); }
         // How much of the cell at p the body, hand or tool holds, 0 to 1, where it reaches into the water.
         float Grip(int k, float4 at, float2 p, float level)
@@ -74,10 +91,9 @@ Shader "QuestWater/World/Water"
             float low = k < BODIES ? at.y - 1.65 : at.y - 0.06;
             return (1.0 - smoothstep(0.45 * r, r, length(p - at.xz))) * smoothstep(0.0, 0.08, level - low);
         }
-        void Push(inout float4 s, float2 p)
+        void Push(inout float4 s, float2 p, uint near)
         {
-            uint near = Near(p);
-            if (near == 0) return;
+            [branch] if (near == 0) return;
             float2 was = s.yz;
             for (int k = 0; k < ACTIVE; k++)
             {
@@ -116,7 +132,7 @@ Shader "QuestWater/World/Water"
             if (ask.w > 0.0) s.x -= OrbTake(p, ask, s.x);
             float2 off = p - give.xy;
             float d = length(off) / max(give.z, 0.1);
-            if (give.w <= 0.0 || d > 2.2) return;
+            [branch] if (give.w <= 0.0 || d > 2.2) return;
             s.x += OrbGive(d, give);
             s.yz += off / max(length(off), 0.1) * 30.0 * _Dt * saturate(d) * exp(-d * d);
             float cap = 0.3 * _Dx / _Dt, speed = length(s.yz);
@@ -125,7 +141,7 @@ Shader "QuestWater/World/Water"
         // The parted sea: the way runs dry to where one walks, and what was in it stands up on both sides.
         void Part(inout float4 s, float2 p)
         {
-            if (_QWMosesU <= 0.0) return;
+            [branch] if (_QWMosesU <= 0.0) return;
             float2 way = Parted(p);
             if (max(way.x, way.y) <= 0.0) return;
             s.x = lerp(s.x, min(s.x, max(MOSES_FLOOR - s.w, 0.0)), way.x * (1.0 - exp(-12.0 * _Dt)));
@@ -134,11 +150,13 @@ Shader "QuestWater/World/Water"
         }
         float Churn(float2 p, float4 s)
         {
+            float4 tile = Tile(p);
+            [branch] if (_QWMosesU <= 0.0 && !any(tile > 0.5)) return 0.0;
             float4 give = OrbAt(ORB_FLOOD), ask = OrbAt(ORB_ASK);
             float fresh = give.w > 0.0 ? 4.5 * exp(-dot(p - give.xy, p - give.xy) / (give.z * give.z)) * _FrameDt : 0.0;
             if (ask.w > 0.0) fresh += 0.8 * exp(-2.0 * dot(p - ask.xy, p - ask.xy) / (ask.z * ask.z)) * _FrameDt;
             if (_QWMosesU > 0.0 && s.x > 0.05) { float2 way = Parted(p); float off = abs(PartedAt(p).y) - MOSES_WIDE - 0.15; fresh += 1.5 * way.y * exp(-off * off / 0.06) * _FrameDt; } // along its foot; the walls stay green
-            uint near = Near(p);
+            uint near = UnpackNear(tile);
             float foam = 0.0;
             if (near == 0 || s.x < 0.01) return fresh;
             for (int k = 0; k < ACTIVE; k++)
@@ -172,7 +190,9 @@ Shader "QuestWater/World/Water"
             float4 Frag(v2f_customrendertexture v) : SV_Target
             {
                 [branch] if (_QWRest > 0.5) return tex2Dlod(_SelfTexture2D, float4(v.globalTexcoord.xy, 0, 0));
-                return MomentumCell(Begin(v));
+                int2 i = Begin(v);
+                [branch] if (Flooded(CellPosition(i))) return tex2Dlod(_SelfTexture2D, float4(v.globalTexcoord.xy, 0, 0));
+                return MomentumCell(i);
             }
             ENDHLSL
         }
@@ -188,16 +208,19 @@ Shader "QuestWater/World/Water"
             {
                 [branch] if (_QWRest > 0.5) return tex2Dlod(_SelfTexture2D, float4(v.globalTexcoord.xy, 0, 0));
                 int2 i = Begin(v);
-                float2 place = abs(CellPosition(i));
-                [branch] if (max(place.x, place.y) > 0.5 * _Domain - 6.0) SwellNow(); // only the rim follows the swell
+                [branch] if (Flooded(CellPosition(i))) return TsunamiCell(CellPosition(i), BedAt(i));
                 float4 s = ContinuityCell(i);
                 float bed = BedAt(i);
                 // A headset that slept can lose the texture: an empty cell starts again from still water.
                 if (dot(abs(s), 1) == 0.0) return float4(max(SEA_LEVEL - bed, 0.0), 0.0, 0.0, bed);
                 // Where sand was dug or heaped, the water keeps its depth and moves with the ground.
                 s.w = bed;
-                Push(s, CellPosition(i));
-                Wand(s, CellPosition(i));
+                float4 tile = Tile(CellPosition(i));
+                [branch] if (any(tile > 0.5)) // nobody and nothing near: that is most of the sea
+                {
+                    Push(s, CellPosition(i), UnpackNear(tile));
+                    Wand(s, CellPosition(i));
+                }
                 Part(s, CellPosition(i));
                 return s;
             }
@@ -221,6 +244,7 @@ Shader "QuestWater/World/Water"
             #pragma vertex CustomRenderTextureVertexShader
             #pragma fragment Frag
             SOURCES(_State, _Foam)
+            #define DRY_LAND
             #include "../SolverCells.hlsl"
             float4 Frag(v2f_customrendertexture v) : SV_Target 
             {
@@ -229,14 +253,15 @@ Shader "QuestWater/World/Water"
                 SurfaceCell(Begin(v), foam, surf);
                 // A front that moves on fills its next cells over a few frames, not in one: that was the jitter along it.
                 float4 was = tex2Dlod(_SelfTexture2D, float4(v.globalTexcoord.xy, 0, 0));
-                surf = dot(abs(was), 1) == 0.0 ? surf : lerp(was, surf, 1.0 - exp(-40.0 * _FrameDt));
+                surf = dot(abs(was), 1) == 0.0 ? surf : lerp(was, surf, _QWTsunami > 0.0 ? 1.0 : 1.0 - exp(-40.0 * _FrameDt)); // the great wave runs a metre in that time
                 // At its rim it takes the very height of the far sea, so that both meet.
                 float2 p = CellPosition(Begin(v));
                 float rim = smoothstep(34.0, 35.5, max(abs(p.x), abs(p.y)));
                 [branch] if (rim > 0.0)
                 {
-                    SwellNow();
+                    SwellRead();
                     SeaSample sea = SeaAt(p);
+                    sea.height -= TubeDips(p);
                     AddTsunami(p, sea);
                     surf = lerp(surf, float4(sea.height + SEA_LEVEL, 2.0, sea.slope), rim);
                 }
@@ -399,6 +424,7 @@ Shader "QuestWater/World/Water"
                         water = here.x > 0.05;
                         if (TsunamiAge() > 0.0) level = max(level, here.x + here.w); // the flood stands over the still sea
                     }
+                    else if (TsunamiAge() > 0.0) level = max(level, SEA_LEVEL + TsunamiRise(dot(head, _SwellHeading.xy), TsunamiAge())); // whoever was washed out
                     float deep = level - _QWMeY;
                     bool under = water && deep > (before ? 0.0 : 0.1) && dot(abs(float3(head, _QWMeY)), 1) > 0.0;
                     return float4(level, 7.0, under ? 1.0 : 0.0, deep);
@@ -407,15 +433,13 @@ Shader "QuestWater/World/Water"
                 int edge = at.x / 64;
                 float2 p = edge == 0 ? float2(t, -1.0) : edge == 1 ? float2(1.0, t) : edge == 2 ? float2(-t, 1.0) : float2(-1.0, -t);
                 p = lerp(p, normalize(p), max(r - 1.0, 0.0) / rings) * (at.y == 0 ? half_ - 0.5 : half_ * pow(reach / half_, (r - 1.0) / rings));
-                SwellNow();
+                SwellRead();
                 SeaSample sea = SeaAt(p);
                 float keep = exp(-max(max(abs(p.x), abs(p.y)) - half_, 0.0) / 220.0);
                 sea.height *= FarKeep(p);
                 sea.slope *= keep;
                 // Out of the way of the tunnel's mesh, which lies over it.
-                float rise, u, b;
-                if (TubeHolds(p, rise, u, b) > 0.0)
-                    sea.height -= 0.8 * smoothstep(0.8, 1.8, TubeHigh(TubeNow(), dot(p, TubeRight()))) * smoothstep(-3.6, -2.0, u) * (1.0 - smoothstep(1.5, 2.6, u));
+                sea.height -= TubeDips(p);
                 float breaks = AddTsunami(p, sea); // the only foam out there
                 if (at.y == 0 && _QWTsunami > 0.0) sea.height -= 9.0; // hangs down inside the seam: where the great wave crosses it, one saw the sky through
                 return float4(sea.height + SEA_LEVEL, sea.slope, breaks);
@@ -432,9 +456,9 @@ Shader "QuestWater/World/Water"
             #pragma fragment Frag
             float RestAt(float2 p)
             {
-                [branch] if (max(abs(p.x), abs(p.y)) > 35.0) { SwellNow(); return SeaAt(p).height * FarKeep(p) + SEA_LEVEL; }
+                [branch] if (max(abs(p.x), abs(p.y)) > 35.0) { SwellRead(); return SeaAt(p).height * FarKeep(p) + SEA_LEVEL; }
                 float4 here = tex2Dlod(_State, float4((floor((p / _Domain + 0.5) * 512.0) + 0.5) / 512.0, 0, 0));
-                return here.x + here.w;
+                return RestOn(here);
             }
             // The lip of the great wave, thrown from its crest over whoever rides it; the wave itself is the sea's mesh, and this has its ends in it.
             // b: how far it is thrown here, 0 to 1. It runs along the wave in lengths that come and go.
@@ -480,15 +504,15 @@ Shader "QuestWater/World/Water"
                 [branch] if (_QWTsunami > 0.0) return GreatLip(s, across, b, skin);
                 float high = TubeHigh(t, across), c = across + 3.1 * t.number, scale = max(high, 0.6);
                 b = TubeBreaks(t, across);
-                float2 q = TubeShape(s, b, 0.98 + 0.05 * sin(0.9 * c) + 0.03 * sin(1.9 * c + 1.0), t.rolls);
-                float crest = TubeCrest(t, across), broken = smoothstep(-0.05, 0.4, b);
+                float2 q = TubeShape(s, b, 0.98 + 0.05 * sin(0.9 * c) + 0.03 * sin(1.9 * c + 1.0), t.rolls) + TubeBoils(s, across, b, t.rolls);
+                float crest = TubeCrest(t, across), broken = LEANS(b);
                 float2 p = _SwellHeading.xy * (crest + q.x * scale) + TubeRight() * across;
                 float over = s < AT_CREST ? 0.0 : s < AT_LIP ? 1.6 * (s - AT_CREST) / (AT_LIP - AT_CREST) : s < AT_FOOT ? 1.6 + 3.1 * (s - AT_LIP) / (AT_FOOT - AT_LIP) : q.x + 3.65;
                 skin = crest + scale * (s < AT_CREST ? q.x : lerp(q.x + 0.8 * (1.0 - q.y), over, broken));
                 // At its ends it dives under the water around it, and all of it does once the solver has the white water.
                 float shows = smoothstep(0.12, 0.6, high) * smoothstep(0.0, 0.12, s) * (1.0 - smoothstep(0.90, 1.0, s)) * (1.0 - smoothstep(2.15, 2.6, b));
-                float dives = 0.02 - 0.15 * max(1.0 - smoothstep(0.0, 0.04, s), smoothstep(0.96, 1.0, s)) - 0.15 * (1.0 - smoothstep(0.05, 0.3, high));
-                return float3(p.x, lerp(RestAt(p) + dives, SEA_LEVEL + high * q.y, shows), p.y);
+                float dives = 0.02 - 0.15 * max(1.0 - smoothstep(0.0, 0.04, s), smoothstep(0.96, 1.0, s)) - 0.15 * (1.0 - smoothstep(0.05, 0.3, high)) - 0.3 * smoothstep(2.15, 2.6, b);
+                return float3(p.x, lerp(min(RestAt(p), SEA_LEVEL + 0.4 + high) + dives, SEA_LEVEL + high * q.y, shows), p.y);
             }
             float4 Frag(v2f_customrendertexture v) : SV_Target
             {
@@ -500,7 +524,7 @@ Shader "QuestWater/World/Water"
                 float lies = TSUNAMI_PACE * TsunamiAge() - TSUNAMI_FROM;
                 bool great = _QWTsunami > 0.0 && lies > -230.0 && lies < 12.0;
                 if (great) across = LIP_HALF * (2.0 * at.y / TUBE_L - 1.0);
-                if (!great && (t.high < 0.12 || t.crest > -14.0)) return float4(0.0, 0.0, 0.0, -1.0);
+                if (!great && t.high < 0.12) return float4(0.0, 0.0, 0.0, -1.0);
                 float3 p = TubePoint(t, s, across, b, skin);
                 if (faces)
                 {
@@ -516,7 +540,201 @@ Shader "QuestWater/World/Water"
                 float lip = exp(-pow((s - AT_LIP) / 0.045, 2.0)) * smoothstep(0.05, 0.4, b);
                 float throws = smoothstep(AT_CREST - 0.04, AT_LIP, s) * (1.0 - smoothstep(AT_LIP, AT_LIP + 0.10, s)) * smoothstep(0.2, 0.9, b);
                 float falls = smoothstep(1.35, 1.9, b) * smoothstep(0.18, 0.32, s) * (1.0 - smoothstep(0.62, 0.76, s));
-                return float4(p, max(max(1.1 * lip, 0.55 * throws), 1.2 * falls));
+                return float4(p, LIES(max(max(max(1.1 * lip, 0.36 * throws), 1.2 * falls), TubeSplash(s, b)), p.y - RestAt(p.xz)));
+            }
+            ENDHLSL
+        }
+        Pass
+        {
+            // Finds the fronts of the solver's own waves, follows them and lets them break: see Tube.hlsl.
+            // A front is where the water drops most within a metre. Which wave is meant tells the clock: the crests of the main swell are counted,
+            // and one after the other is taken up as it comes in over the solver's rim, in one of the two pairs of rows.
+            Name "Curls"
+            HLSLPROGRAM
+            #pragma vertex CustomRenderTextureVertexShader
+            #pragma fragment Frag
+            #define CURL_BORN -35.0
+            #define CURL_LEAST 0.40 // metres from trough to top: lower waves run out as they are
+            float4 Was(int x, int y) { return tex2Dlod(_SelfTexture2D, float4((x + 0.5) / CURL_WIDE, (y + 0.5) / 4.0, 0, 0)); }
+            // x: level, y: depth
+            float2 LevelAt(float along, float across)
+            {
+                float2 p = _SwellHeading.xy * along + TubeRight() * across;
+                float4 s = tex2Dlod(_State, float4((floor((clamp(p / _Domain, -0.499, 0.499) + 0.5) * 512.0) + 0.5) / 512.0, 0, 0));
+                return float2(s.x + s.w, s.x);
+            }
+            float4 Frag(v2f_customrendertexture v) : SV_Target
+            {
+                int2 at = int2(v.globalTexcoord.xy * float2(CURL_WIDE, 4.0));
+                int slot = at.y / 2, row = 2 * slot, x = at.x;
+                bool second = at.y != row;
+                [branch] if (_QWRest > 0.5 || x > CURL_ALL || (x == CURL_ALL && second)) return 0;
+                [branch] if (x > CURL_L)
+                {
+                    float from = 99.0, to = -99.0, any_ = 0.0;
+                    [loop] for (int i = 0; i <= CURL_L; i++)
+                    {
+                        float4 c = Was(i, row);
+                        if (c.y > 0.1 && c.z > -1.15 && c.z < 2.7) { from = min(from, c.x); to = max(to, c.x); any_ = 1.0; }
+                    }
+                    return float4(from, to, any_, 0.0);
+                }
+                float dt = min(unity_DeltaTime.x, 0.66 * (_Domain / 512.0) / (sqrt(9.81 * 2.6) + 1.6)); // the solver's own time
+                float across = CURL_MIDDLE + CURL_HALF * (2.0 * x / CURL_L - 1.0);
+                float4 a = Was(x, row), z = Was(x, row + 1);
+                // The latest of its waves that has come in.
+                SwellRead();
+                float4 w = _SwellWave[0];
+                float2 k = float2(dot(w.xy, _SwellHeading.xy), dot(w.xy, TubeRight())); // of the main wave, along its way and across
+                float at0 = clamp(2.0 + _QWSetPeriod, 0.0, SWELL_PERIODS - 1.0), t = SwellClock() / 3600.0, start = SWELL_WAVE[(int)(at0 + 0.5) * SWELL_COUNT].w;
+                float turns = w.z * t - (start + k.y * CURL_MIDDLE) / 6.2831853;
+                float n = floor(turns - k.x * CURL_BORN / 6.2831853);
+                n -= abs(fmod(n - slot, 2.0));
+                bool born = abs(z.x - n) > 0.5;
+                if (born)
+                {
+                    a = float4((6.2831853 * (turns - n) - k.y * (across - CURL_MIDDLE)) / k.x + 2.0, 0.0, -1.2, SEA_LEVEL);
+                    z = float4(n, 0.0, 0.0, 0.0);
+                }
+                [branch] if (a.z < 2.9)
+                {
+                    float4 one = Was(max(x - 1, 0), row), two = Was(min(x + 1, CURL_L), row);
+                    if (born) one = two = a;
+                    float2 before = LevelAt(a.x + 1.2, across);
+                    a.x += sqrt(9.81 * clamp(before.y + 0.6 * z.y, 0.3, 4.0)) * dt;
+                    // Look around for the front.
+                    float sum = 0.0, place = 0.0, most = 0.0;
+                    [loop] for (int j = -10; j <= 10; j++)
+                    {
+                        float off = 0.28 * j;
+                        float2 up = LevelAt(a.x + off - 0.45, across), down = LevelAt(a.x + off + 0.55, across);
+                        float drop = up.y > 0.05 && down.y > 0.05 ? max(up.x - down.x, 0.0) * (1.0 - 0.2 * abs(off)) : 0.0;
+                        float much = drop * drop * drop * drop;
+                        sum += much; place += much * off; most = max(most, drop);
+                    }
+                    if (most > 0.05) a.x += place / sum * (1.0 - exp(-9.0 * dt));
+                    a.x = lerp(a.x, clamp(0.5 * (one.x + two.x), a.x - 1.0, a.x + 1.0), 1.0 - exp(-5.0 * dt)); // in one line with its neighbours
+                    float top = -9.0, low = 9.0, deep = 9.0;
+                    [loop] for (int i = 0; i < 8; i++)
+                    {
+                        float2 up = LevelAt(a.x - 0.1 - 0.35 * i, across), down = LevelAt(a.x + 0.2 + 0.3 * i, across);
+                        if (up.y > 0.05) top = max(top, up.x);
+                        if (down.y > 0.05) low = min(low, down.x);
+                        if (i < 6) deep = min(deep, down.y);
+                    }
+                    float high = top > -8.0 && low < 8.0 ? clamp(top - low, 0.0, 3.0) : 0.0;
+                    z.y = lerp(z.y, high, 1.0 - exp(-7.0 * dt));
+                    if (low < 8.0) a.w = lerp(a.w, low, born ? 1.0 : 1.0 - exp(-7.0 * dt));
+                    // Not beside a great one, not in the parted sea.
+                    TubeWave great = TubeNow();
+                    float sees = smoothstep(CURL_LEAST, CURL_LEAST + 0.15, z.y) * (1.0 - smoothstep(26.0, 31.0, abs(across - CURL_MIDDLE)));
+                    if ((great.high > 0.3 && abs(a.x - great.crest) < 11.0) || _QWMosesU > 0.0) sees = 0.0;
+                    z.z = lerp(z.z, sees, 1.0 - exp(-5.0 * dt));
+                    a.y = 1.35 * z.y * z.z;
+                    // It breaks where it stands steep, and beside where it has broken already: so it peels.
+                    float others = max(one.z, two.z), least = min(one.z, two.z);
+                    bool goes = a.z > -1.19 || (z.y > CURL_LEAST && most > 0.6 * z.y) || (others > a.z + 0.4 && others < 2.9);
+                    if (goes) a.z += dt / (0.62 * sqrt(max(z.y, 0.45))) * (a.z > 1.0 && a.z < 1.5 ? 0.5 : 1.0) * (deep < 0.3 && a.z > 0.0 ? 2.5 : 1.0);
+                    if (!born) a.z = min(a.z, max(least + 0.5, Was(x, row).z));
+                    if (a.z > 2.7 || a.x > 2.0 || _QWTsunami > 0.0) a.yz = float2(0.0, 3.0);
+                }
+                return second ? z : a;
+            }
+            ENDHLSL
+        }
+        Pass
+        {
+            // The mesh of the curls, as that of the great tunnel above: CURL_M + 1 cross-sections for each of the two.
+            Name "Curl points"
+            HLSLPROGRAM
+            #pragma vertex CustomRenderTextureVertexShader
+            #pragma fragment Frag
+            float RestAt(float2 p)
+            {
+                // Soft between the cells: the mesh lies close over the water here.
+                float2 q = clamp((p / _Domain + 0.5) * 512.0 - 0.5, 0.0, 510.99), i = floor(q), f = q - i;
+                #define QW_AT(x, y) RestOn(tex2Dlod(_State, float4((i + float2(x, y) + 0.5) / 512.0, 0, 0)))
+                return lerp(lerp(QW_AT(0, 0), QW_AT(1, 0), f.x), lerp(QW_AT(0, 1), QW_AT(1, 1), f.x), f.y);
+            }
+            float3 CurlPoint(int slot, float s, float across, out float b, out float skin)
+            {
+                float4 c = CurlHere(slot, across);
+                float scale = max(c.y, 0.35), crest = c.x - CURL_BACK * scale, m = across + 7.3 * slot;
+                b = c.z;
+                float falls = CURL_FALLS(b);
+                float2 q = TubeShape(s, min(b, 1.44), 0.98 + 0.06 * sin(1.7 * m) + 0.04 * sin(3.7 * m + 1.0), 0.5);
+                q.x += 0.35 * falls * smoothstep(AT_CREST, AT_LIP, s);
+                float2 p = _SwellHeading.xy * (crest + q.x * scale) + TubeRight() * across;
+                float broken = LEANS(b);
+                float over = s < AT_CREST ? 0.0 : s < AT_LIP ? 1.6 * (s - AT_CREST) / (AT_LIP - AT_CREST) : s < AT_FOOT ? 1.6 + 3.1 * (s - AT_LIP) / (AT_FOOT - AT_LIP) : q.x + 3.65;
+                skin = crest + scale * (s < AT_CREST ? q.x : lerp(q.x + 0.8 * (1.0 - q.y), over, broken));
+                // It grows out of the water as that begins to lean, and goes back into it.
+                // Never up on a stone or a pile: there it stood as a spike.
+                float rest = min(RestAt(p), c.w + max(c.y, 0.2) + 0.1);
+                // As it falls in, below the lowest water around: the front beside it is a wall, and it stuck out of that in shards.
+                [branch] if (falls > 0.0) rest = lerp(rest, min(rest, min(RestAt(p + 0.7 * _SwellHeading.xy), RestAt(p - 0.7 * _SwellHeading.xy))), falls);
+                float shows = smoothstep(0.12, 0.4, c.y) * smoothstep(-1.1, -0.2, b) * (1.0 - smoothstep(0.90, 1.0, s)) * (1.0 - falls);
+                float dives = 0.015 - 0.3 * falls - 0.12 * max(1.0 - smoothstep(0.0, 0.05, s), smoothstep(0.95, 1.0, s)) - 0.12 * (1.0 - smoothstep(0.12, 0.35, c.y)) - 0.05 * (1.0 - smoothstep(-1.1, -0.8, b));
+                float y = c.w + c.y * q.y;
+                if (s <= AT_CREST) y = max(y, rest + 0.01 - 0.3 * falls);
+                return float3(p.x, lerp(rest + dives, y, shows), p.y);
+            }
+            float4 Frag(v2f_customrendertexture v) : SV_Target
+            {
+                int2 at = int2(v.globalTexcoord.xy * float2(2 * (TUBE_S + 1), 2 * (CURL_M + 1)));
+                bool faces = at.x > TUBE_S;
+                if (faces) at.x -= TUBE_S + 1;
+                int slot = at.y / (CURL_M + 1);
+                [branch] if (_QWRest > 0.5 || CurlTexel(CURL_ALL, 2 * slot).z < 0.5) return float4(0.0, 0.0, 0.0, -1.0);
+                float across = CURL_MIDDLE + CURL_HALF * (2.0 * (at.y - slot * (CURL_M + 1)) / CURL_M - 1.0), s = at.x / (float)TUBE_S, b, skin;
+                float3 p = CurlPoint(slot, s, across, b, skin);
+                if (faces)
+                {
+                    const float ds = 0.4 / TUBE_S;
+                    float no, no2;
+                    float3 way = CurlPoint(slot, min(s + ds, 1.0), across, no, no2) - CurlPoint(slot, max(s - ds, 0.0), across, no, no2);
+                    float3 side = CurlPoint(slot, s, across + 1.0, no, no2) - CurlPoint(slot, s, across - 1.0, no, no2);
+                    float3 n = cross(way, side);
+                    return float4(dot(n, n) > 1e-12 ? normalize(n) : float3(0, 1, 0), skin);
+                }
+                float lip = exp(-pow((s - AT_LIP) / 0.045, 2.0)) * smoothstep(0.05, 0.4, b);
+                float throws = smoothstep(AT_CREST - 0.04, AT_LIP, s) * (1.0 - smoothstep(AT_LIP, AT_LIP + 0.10, s)) * smoothstep(0.2, 0.9, b);
+                float falls = max(smoothstep(0.95, 1.4, b) * smoothstep(0.12, 0.3, s) * (1.0 - smoothstep(0.66, 0.84, s)), smoothstep(1.2, 1.35, b) * smoothstep(0.12, 0.3, s) * (1.0 - smoothstep(0.80, 0.90, s)));
+                return float4(p, LIES(max(max(max(1.1 * lip, 0.5 * throws), 1.2 * falls), TubeSplash(s, b)) * smoothstep(0.12, 0.35, CurlHere(slot, across).y), p.y - RestAt(p.xz)));
+            }
+            ENDHLSL
+        }
+        Pass
+        {
+            // A column for each wave of the swell: how it runs and where it is now, how high it is and which way it goes. See SwellRead.
+            Name "Swell now"
+            HLSLPROGRAM
+            #pragma vertex CustomRenderTextureVertexShader
+            #pragma fragment Frag
+            float4 Frag(v2f_customrendertexture v) : SV_Target
+            {
+                SwellNow();
+                int i = min((int)(v.globalTexcoord.x * SWELL_COUNT), SWELL_COUNT - 1);
+                return v.globalTexcoord.y < 0.5 ? _SwellWave[i] : _SwellAmp[i];
+            }
+            ENDHLSL
+        }
+        Pass
+        {
+            // The open sea over the outer metres of the beach's water, which follow it (ContinuityCell): height and speed. Four cells to one here, for it
+            // is a smooth thing; worked out by each cell it was the dearest part of the whole solver.
+            Name "Swell at the rim"
+            HLSLPROGRAM
+            #pragma vertex CustomRenderTextureVertexShader
+            #pragma fragment Frag
+            float4 Frag(v2f_customrendertexture v) : SV_Target
+            {
+                float2 p = (v.globalTexcoord.xy - 0.5) * _Domain;
+                [branch] if (max(abs(p.x), abs(p.y)) < 0.5 * _Domain - RIM - 1.2) return 0.0;
+                SwellRead();
+                SeaSample sea = SeaAt(p);
+                AddTsunami(p, sea);
+                return float4(sea.height, sea.velocity, 0.0);
             }
             ENDHLSL
         }

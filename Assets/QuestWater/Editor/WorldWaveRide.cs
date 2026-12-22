@@ -52,7 +52,7 @@ namespace QuestWater.EditorTools
         static void RidesTheWave(GameObject what, bool board)
         {
             Run(what, WaveRideGraph(board));
-            foreach (string name in new[] { "next wave ride", "along", "before", "place", "glide", "pace on it", "falls ahead", "up it", "tube aside", "tube high", "tube before", "tube breaks", "tube steep", "tube pull", "tube takes" }) Vars(what).Set(name, 0f);
+            foreach (string name in new[] { "next wave ride", "along", "before", "place", "glide", "pace on it", "falls ahead", "up it", "tube aside", "tube part", "tube open", "tube off", "tube high", "tube before", "tube breaks", "tube steep", "tube pull", "tube takes" }) Vars(what).Set(name, 0f);
         }
 
         static ScriptGraphAsset WaveRideGraph(bool board)

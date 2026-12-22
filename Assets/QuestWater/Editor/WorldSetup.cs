@@ -163,22 +163,25 @@ void SwellNow()
             var jets = Map("Jets", touching, 64, 12, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Point, true, null, 3); // see JetTrail.hlsl
             var touch = Map("Touch", touching, 40, 2, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Point, true, null, 0);
             Wire(touch, ("_Jets", jets));
+            var orb = Map("Orb", "QuestWater/World/OrbStep", 8, 1, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Point, true, null, 0);
+            var now = Map("Swell", flowing, 12, 2, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Point, false, null, 10); // SWELL_COUNT
+            var rim = Map("Rim", flowing, 128, 128, GraphicsFormat.R16G16B16A16_SFloat, FilterMode.Bilinear, false, null, 11);
+            Wire(rim, ("_Swell", now));
             var tiles = Map("Tiles", touching, 32, 32, GraphicsFormat.R16G16B16A16_SFloat, FilterMode.Point, false, null, 1);
             dig = Map("Dig", touching, 768, 768, GraphicsFormat.R16G16B16A16_SFloat, FilterMode.Bilinear, true, null, 2);
             var water = Map("Water", flowing, Grid, Grid, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Point, true, state, 0, 1);
             foamMap = Map("Foam", flowing, Grid, Grid, GraphicsFormat.R16G16B16A16_SFloat, FilterMode.Bilinear, true, foam, 2);
             surface = Map("Surface", flowing, Grid, Grid, GraphicsFormat.R16G16B16A16_SFloat, FilterMode.Bilinear, true, null, 3);
-            var orb = Map("Orb", "QuestWater/World/OrbStep", 8, 1, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Point, true, null, 0);
             // Each reads only what was worked out before it: Unity orders the updates by these references.
-            Wire(tiles, ("_Touch", touch));
+            Wire(tiles, ("_Touch", touch), ("_Orb", orb));
             Wire(dig, ("_Touch", touch), ("_Tiles", tiles), ("_Sand", sand));
-            Wire(water, ("_Orb", orb), ("_Touch", touch), ("_Tiles", tiles), ("_Dig", dig), ("_Bed", bed));
-            Wire(foamMap, ("_Orb", orb), ("_Touch", touch), ("_Tiles", tiles), ("_Dig", dig), ("_Bed", bed), ("_State", water));
-            Wire(surface, ("_Dig", dig), ("_Bed", bed), ("_State", water));
+            Wire(water, ("_Rim", rim), ("_Orb", orb), ("_Touch", touch), ("_Tiles", tiles), ("_Dig", dig), ("_Bed", bed));
+            Wire(foamMap, ("_Swell", now), ("_Orb", orb), ("_Touch", touch), ("_Tiles", tiles), ("_Dig", dig), ("_Bed", bed), ("_State", water), ("_Curls", CurlMap(water, now)));
+            Wire(surface, ("_Swell", now), ("_Dig", dig), ("_Bed", bed), ("_State", water), ("_Curls", AssetDatabase.LoadAssetAtPath<Texture>(Folder + "/Curls.asset")));
             // A texel for each point of the far sea's mesh, see BuildScene; in the last row how high the water stands at this player's head.
             var swell = Map("FarSwell", flowing, 4 * 64, 36 + 3, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Point, true, null, 6); // it keeps whether the player is under water
-            Wire(swell, ("_State", water));
-            TubeMap(water);
+            Wire(swell, ("_Swell", now), ("_State", water));
+            TubeMap(water, now);
             var stones = Map("Stones", flowing, 64, Stones.Length, GraphicsFormat.R32G32_SFloat, FilterMode.Point, true, null, 4);
             Wire(stones, ("_State", water));
             var drops = Map("Drops", flowing, DropCount, 2, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Point, true, null, 5);

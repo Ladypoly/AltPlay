@@ -6,6 +6,7 @@ Shader "QuestWater/World/Touch"
         [NoScaleOffset] _Touch("Touch", 2D) = "black" {}
         [NoScaleOffset] _Tiles("Tiles", 2D) = "black" {}
         [NoScaleOffset] _Sand("Sand as it was", 2D) = "black" {}
+        [NoScaleOffset] _Orb("Water on the wand", 2D) = "black" {}
         [NoScaleOffset] _Jets("Jets", 2D) = "black" {}
     }
     SubShader
@@ -18,6 +19,7 @@ Shader "QuestWater/World/Touch"
         #undef _SelfTexture2D
         sampler2D_float _SelfTexture2D, _Touch, _Tiles, _Sand, _Jets;
         #include "Touch.hlsl"
+        #include "Orb.hlsl"
         float4 Row(sampler2D_float map, int k, float row) { return tex2Dlod(map, float4((k + 0.5) / TOUCH_WIDE, (row + 0.5) / 2.0, 0, 0)); }
         ENDHLSL
 
@@ -137,7 +139,10 @@ Shader "QuestWater/World/Touch"
                     float2 d = abs(t.xz - centre);
                     if (t.w > 0.0 && max(d.x, d.y) < 0.5 * side + TOUCH_REACH) near |= 1u << JET;
                 }
-                return PackNear(near);
+                float4 lifts = OrbAt(ORB_ASK), falls = OrbAt(ORB_FLOOD), all_ = PackNear(near);
+                float2 a = abs(lifts.xy - centre), b = abs(falls.xy - centre);
+                if (lifts.w > 0.0 && max(a.x, a.y) < 0.5 * side + 2.2 * lifts.z || falls.w > 0.0 && max(b.x, b.y) < 0.5 * side + 2.2 * falls.z) all_.x += 256.0;
+                return all_;
             }
             ENDHLSL
         }

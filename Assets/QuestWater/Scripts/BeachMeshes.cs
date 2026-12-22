@@ -58,6 +58,17 @@ namespace QuestWater
                 }
             var mesh = Build("Far sea", vertices.ToArray(), indices.ToArray(), new Bounds(Vector3.zero, new Vector3(reach * 2, 28, reach * 2)));
             mesh.SetUVs(0, points);
+            // Where each point goes while the far water is flat, beyond the last of the swell (FarKeep in Swell.hlsl): 23 rings within eleven pixels cost
+            // as much as all the rest of the sea. Place, and which texel.
+            var plain = new List<Vector4>();
+            for (int i = 0; i < vertices.Count; i++)
+            {
+                int r = i / around, to = r;
+                foreach (int stays in new[] { 14, 18, 24, 30 }) if (r >= stays && r < rings) to = stays;
+                int j = to * around + i % around;
+                plain.Add(new Vector4(vertices[j].x, vertices[j].z, points[j].x, points[j].y));
+            }
+            mesh.SetUVs(1, plain);
             return mesh;
         }
 

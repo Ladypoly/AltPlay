@@ -29,16 +29,36 @@ namespace QuestWater.EditorTools
             foreach (string old in AssetDatabase.FindAssets("Beach t:Mesh", new[] { Folder + "/Meshes" })) AssetDatabase.DeleteAsset(AssetDatabase.GUIDToAssetPath(old));
             var across = Blocks(DigCentre.x, 0.8f, 0.8f); // crests run along x, so it needs few points
             var along = Blocks(DigCentre.y, 0.4f, 0.8f); // the surf comes from -z
-            Transform Level(string name) { var o = new GameObject(name).transform; o.SetParent(root, false); return o; }
-            Transform fine = Level("Fine"), coarse = Level("Coarse");
-            float[] Half(float[] at) => at.Where((_, i) => i % 2 == 0 || i == at.Length - 1).ToArray();
+            var fine = new GameObject("Fine").transform;
+            fine.SetParent(root, false);
+            // The neighbours onto which each point moves far from the eyes, see Wider in QuestBeach.hlsl. Crests run along x: along z the points stay closer.
+            Dictionary<float, Vector4> Ups(List<float[]> blocks, float widest)
+            {
+                var at = blocks.SelectMany(b => b).Distinct().OrderBy(a => a).ToArray();
+                var ups = new Dictionary<float, Vector4>();
+                for (int i = 0; i < at.Length; i++)
+                {
+                    float step = i + 1 < at.Length ? at[i + 1] - at[i] : at[i] - at[i - 1];
+                    var up = new Vector4(at[i], at[i], at[i], step);
+                    for (int k = 0; k < 3; k++)
+                    {
+                        int to = i == at.Length - 1 ? i : i & ~((2 << k) - 1); // the rim stays
+                        up[k] = step * (2 << k) <= widest ? at[to] : k > 0 ? up[k - 1] : at[i];
+                    }
+                    ups[at[i]] = up;
+                }
+                return ups;
+            }
+            Dictionary<float, Vector4> upX = Ups(across, 1.7f), upZ = Ups(along, 0.85f);
+            Mesh Told(Mesh mesh)
+            {
+                mesh.SetUVs(0, mesh.vertices.Select(v => upX[v.x]).ToList());
+                mesh.SetUVs(1, mesh.vertices.Select(v => upZ[v.z]).ToList());
+                return mesh;
+            }
             for (int j = 0; j < along.Count; j++)
                 for (int i = 0; i < across.Count; i++)
-                {
-                    Draw(fine, $"Beach {i} {j}", Put(Grid2(across[i], along[j]), $"{Folder}/Meshes/Beach {i} {j}.asset"), material);
-                    Draw(coarse, $"Beach coarse {i} {j}", Put(Grid2(Half(across[i]), Half(along[j])), $"{Folder}/Meshes/Beach coarse {i} {j}.asset"), material);
-                }
-            coarse.gameObject.SetActive(false); // Details() in WorldSea.cs changes them over
+                    Draw(fine, $"Beach {i} {j}", Put(Told(Grid2(across[i], along[j])), $"{Folder}/Meshes/Beach {i} {j}.asset"), material);
             Draw(root, "Fine patch", Put(FinePatch(), $"{Folder}/Meshes/Beach fine patch.asset"), material).gameObject.SetActive(false); // Details() as well
             // Its apron, see the vertex part of QuestBeach.hlsl: the same points as the rim, and a metre below them.
             var hangs = new List<Vector3>();
@@ -55,7 +75,7 @@ namespace QuestWater.EditorTools
                 Side(across.SelectMany(a => a).Distinct().Select(a => new Vector3(a, 0, side)));
                 Side(along.SelectMany(a => a).Distinct().Select(a => new Vector3(side, 0, a)));
             }
-            Draw(root, "Beach apron", Put(new Mesh { vertices = hangs.ToArray(), triangles = sides.ToArray(), bounds = new Bounds(Vector3.zero, new Vector3(2 * edge, 8, 2 * edge)) }, $"{Folder}/Meshes/Beach apron.asset"), material);
+            Draw(root, "Beach apron", Put(Told(new Mesh { vertices = hangs.ToArray(), triangles = sides.ToArray(), bounds = new Bounds(Vector3.zero, new Vector3(2 * edge, 8, 2 * edge)) }), $"{Folder}/Meshes/Beach apron.asset"), material);
         }
 
         /// <summary>
@@ -119,8 +139,10 @@ namespace QuestWater.EditorTools
         {
             var vertices = zs.SelectMany(z => xs.Select(x => new Vector3(x, 0, z))).ToArray();
             var indices = new List<int>();
-            for (int z = 0; z < zs.Length - 1; z++)
-                for (int x = 0; x < xs.Length - 1; x++)
+            // From the island outwards: so the nearer wave is drawn first, and hides the next.
+            int[] Outwards(float[] at, float from) => Enumerable.Range(0, at.Length - 1).OrderBy(i => Mathf.Abs((at[i] + at[i + 1]) / 2 - from)).ToArray();
+            foreach (int z in Outwards(zs, DigCentre.y))
+                foreach (int x in Outwards(xs, DigCentre.x))
                 {
                     int a = z * xs.Length + x, n = xs.Length;
                     indices.AddRange(new[] { a, a + n, a + 1, a + 1, a + n, a + n + 1 });
@@ -447,6 +469,7 @@ namespace QuestWater.EditorTools
             Tentacle();
             PalmsAndBar();
             BarRoof();
+            Ukulele(ColliderBake.ReadSand());
             Voyage();
             Volleyball();
             Weather();

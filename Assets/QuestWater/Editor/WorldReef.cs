@@ -20,6 +20,7 @@ namespace QuestWater.EditorTools
         internal static readonly Vector2 ReefAt = new(58, 8); // these are also in ReefConst.hlsl
         const float ReefWide = 20, ReefDeep = 4.8f;
         const float ReefShows = 46, ReefClear = 30;           // metres from its middle: from where on it is there, and its water clears
+        const float ReefBoards = 30;                          // nearer than this it is there for those who stand on a board too: they fall in
         const float SeeUnder = 40;                            // further than this nothing shows through the water
         const int PearlCount = 7;
 
@@ -202,12 +203,13 @@ namespace QuestWater.EditorTools
             var above = new AotList();
             var near = new AotList();
             var airOnly = new HashSet<string> { "Rain", "Gulls that circle", "Flames", "Balls of water", "Jets of water", "Spray of the parted sea", "Drops before the eyes" };
+            bool Airs(Renderer r) => airOnly.Contains(r.transform.root.name) || r.name.EndsWith(" spray");
             foreach (var o in ground.scene.GetRootGameObjects().Where(o => o != root.gameObject))
                 foreach (var r in o.GetComponentsInChildren<Renderer>(true))
                 {
                     if (r.name is "Far sea" or "Splashes") continue;
                     bool loose = r.GetComponentInParent<Rigidbody>(true);
-                    if (airOnly.Contains(o.name) || !loose && r.gameObject.activeInHierarchy && r.bounds.min.y > 0.3f) above.Add(r);
+                    if (Airs(r) || !loose && r.gameObject.activeInHierarchy && r.bounds.min.y > 0.3f) above.Add(r);
                     else near.Add(r);
                 }
             var heard = new AotList();
@@ -222,6 +224,7 @@ namespace QuestWater.EditorTools
             its.Set("reef", root.gameObject);
             its.Set("hum", hum);
             Run(under, UnderGraph(near.Count));
+            Run(under, ReefGraph());
             Debug.Log($"Reef: {string.Join(", ", count)}; {points} points in rock and coral, {root.GetComponentsInChildren<MeshFilter>(true).Sum(f => (int)f.sharedMesh.GetIndexCount(0) / 3)} triangles in all. Under water {above.Count} things are not drawn, {near.Count} only when near, {heard.Count} not heard.");
         }
 
@@ -438,7 +441,7 @@ namespace QuestWater.EditorTools
         /// </summary>
         static ScriptGraphAsset UnderGraph(int near)
         {
-            var g = new FlowGraph { title = "Under water", summary = "Under water, what stands in the air is not drawn nor heard, and the reef is there. Above it is the other way round." };
+            var g = new FlowGraph { title = "Under water", summary = "Under water, what stands in the air is not drawn nor heard, above it is the other way round." };
             Type look = typeof(Renderer);
             ValueOutput K(string name, float x, float y) => KeptAs(g, name, x, y);
             void Each(Steps s, string list, Type type, string member, bool value, float y)
@@ -449,9 +452,6 @@ namespace QuestWater.EditorTools
                 Puts(new Steps(g, each.body, s.x), type, member, value, y - 400, each.currentItem);
                 s.x += 300;
             }
-            var start = new Steps(g, Add(g, new Start(), -1500, -1800).trigger, -1200);
-            foreach (string name in new[] { "_QWReef", "_QWReefOn", "_QWRest" }) Says(start, name, Plain(g, 0, start.x - 200, -1600), -1800);
-
             var (below, over) = Fork(new Steps(g, Add(g, new Update(), -1500, 0).trigger, -1200), K("under", -1200, 300), true, 0.5f, 0);
 
             // ---- above: is it time to go down?
@@ -483,36 +483,9 @@ namespace QuestWater.EditorTools
                 Each(comesUp, "near", look, "forceRenderingOff", false, y);
                 Each(comesUp, "sounds", typeof(AudioSource), "mute", false, y);
                 Turned(comesUp, "hum", false, y);
-                Turned(comesUp, "reef", false, y);
-                Holds(comesUp, "reef on", 0, y);
-                foreach (string name in new[] { "_QWReef", "_QWReefOn", "_QWRest" }) Says(comesUp, name, Plain(g, 0, comesUp.x - 200, y + 200), y);
             }
-            // How far the reef's middle is, and all that hangs on that.
-            stays.x += 500;
-            Holds(stays, "turn", Sum(g, K("turn", stays.x - 300, 300), -1, 1, stays.x - 100, 300), 0);
-            var (state, s) = Fork(stays, K("turn", stays.x, 300), true, 0.5f, 0);
-            stays = state;
-            var flat = Triple(g, stays.x, 0);
-            Global(g, "_QWMeX", stays.x - 300, 300).ConnectToValid(flat.inputParameters[0]);
-            Give(flat, 1, 0f);
-            Global(g, "_QWMeZ", stays.x - 300, 500).ConnectToValid(flat.inputParameters[2]);
-            stays.Next(flat.enter, flat.exit);
-            Holds(stays, "away", Do(g, typeof(Vector3), "Distance", stays.x - 100, 300, flat.result, new Vector3(ReefAt.x, 0, ReefAt.y)), 0);
-            ValueOutput Within(float from, float to, float x) => Do(g, typeof(Mathf), "InverseLerp", x - 150, 300, from, to, K("away", x - 400, 300));
-            Says(stays, "_QWReef", Within(ReefClear, ReefWide - 1, stays.x), 0);
-            Says(stays, "_QWRest", Within(ReefWide + 7.1f, ReefWide + 7, stays.x), 0);
-            // Once it is there it stays three metres longer.
-            var wants = Do(g, typeof(Mathf), "InverseLerp", stays.x - 100, 300, ReefShows + 0.1f, ReefShows,
-                Plus(g, K("away", stays.x - 600, 300), Sum(g, K("reef on", stays.x - 600, 500), -3, 0, stays.x - 400, 500), stays.x - 250, 300));
-            var (turns, _) = Fork(stays, Do(g, typeof(Mathf), "Abs", stays.x + 150, 300, Less(g, wants, K("reef on", stays.x - 100, 500), stays.x, 300)), true, 0.5f, 0);
-            var (shows, hides) = Fork(turns, K("reef on", turns.x, 300), false, 0.5f, 0);
-            foreach (var (way, on) in new[] { (shows, true), (hides, false) })
-            {
-                Turned(way, "reef", on, on ? 0 : 900);
-                Holds(way, "reef on", on ? 1 : 0, on ? 0 : 900);
-                Says(way, "_QWReefOn", Plain(g, on ? 1 : 0, way.x - 200, on ? 200 : 1100), on ? 0 : 900);
-            }
-            // In the other frames, one thing: is it near enough to show through the water?
+            // In each frame, one thing: is it near enough to show through the water?
+            var s = stays;
             s.x += 900;
             Holds(s, "index", Do(g, typeof(Mathf), "Repeat", s.x - 150, 3300, Sum(g, K("index", s.x - 500, 3300), 1, 1, s.x - 300, 3300), (float)near), 3000);
             var item = Add(g, new GetListItem(), s.x, 3300);
@@ -527,6 +500,45 @@ namespace QuestWater.EditorTools
             s.x += 600;
             Puts(s, look, "forceRenderingOff", far.comparison, 3000, item.item);
             return SaveGraph("Under water", g);
+        }
+
+        /// <summary>
+        /// How far the reef's middle is, and all that hangs on that. The reef is there before the eyes go under: from a metre above the still sea on,
+        /// and close by from three and a half.
+        /// The sea hides it until then.
+        /// </summary>
+        static ScriptGraphAsset ReefGraph()
+        {
+            const float y = 0, low = -1;
+            var g = new FlowGraph { title = "Reef near", summary = "Shows the reef to those who swim or dive near it, and clears the water there." };
+            ValueOutput K(string name, float x, float at) => KeptAs(g, name, x, at);
+            var start = new Steps(g, Add(g, new Start(), -1500, -1800).trigger, -1200);
+            foreach (string name in new[] { "_QWReef", "_QWReefOn", "_QWRest" }) Says(start, name, Plain(g, 0, start.x - 200, -1600), -1800);
+            var s = new Steps(g, Often(g, "next reef", 0.08f, -1900, y), -900);
+            var flat = Triple(g, s.x, y);
+            Global(g, "_QWMeX", s.x - 300, 300).ConnectToValid(flat.inputParameters[0]);
+            Give(flat, 1, 0f);
+            Global(g, "_QWMeZ", s.x - 300, 500).ConnectToValid(flat.inputParameters[2]);
+            s.Next(flat.enter, flat.exit);
+            Holds(s, "away", Do(g, typeof(Vector3), "Distance", s.x - 100, 300, flat.result, new Vector3(ReefAt.x, 0, ReefAt.y)), y);
+            ValueOutput Within(float from, float to, float x) => Do(g, typeof(Mathf), "InverseLerp", x - 150, 300, from, to, K("away", x - 400, 300));
+            Says(s, "_QWReef", Within(ReefClear, ReefWide - 1, s.x), y);
+            Says(s, "_QWRest", Times(g, Within(ReefWide + 7.1f, ReefWide + 7, s.x), K("under", s.x - 400, 500), 1, s.x - 50, 300), y);
+            s.x += 900;
+            // Once it is there it stays three metres longer, and half a metre higher.
+            var wants = Times(g, Do(g, typeof(Mathf), "InverseLerp", s.x - 100, 300, ReefShows + 0.1f, ReefShows,
+                    Plus(g, K("away", s.x - 600, 300), Sum(g, K("reef on", s.x - 600, 500), -3, 0, s.x - 400, 500), s.x - 250, 300)),
+                Do(g, typeof(Mathf), "InverseLerp", s.x - 100, 700, low - 0.02f, low, Plus(g, Submerged(g, s.x - 1000, 700),
+                    Plus(g, Sum(g, K("reef on", s.x - 600, 900), 0.5f, 0, s.x - 400, 900), Times(g, Do(g, typeof(Mathf), "InverseLerp", s.x - 600, 1100, ReefBoards + 2, ReefBoards, K("away", s.x - 800, 1100)), null, 2.5f, s.x - 400, 1100), s.x - 320, 900), s.x - 250, 700)), 1, s.x + 50, 300);
+            var (turns, _) = Fork(s, Do(g, typeof(Mathf), "Abs", s.x + 350, 300, Less(g, wants, K("reef on", s.x - 100, 500), s.x + 200, 300)), true, 0.5f, y);
+            var (shows, hides) = Fork(turns, K("reef on", turns.x, 300), false, 0.5f, y);
+            foreach (var (way, on) in new[] { (shows, true), (hides, false) })
+            {
+                Turned(way, "reef", on, on ? 0 : 900);
+                Holds(way, "reef on", on ? 1 : 0, on ? 0 : 900);
+                Says(way, "_QWReefOn", Plain(g, on ? 1 : 0, way.x - 200, on ? 200 : 1100), on ? 0 : 900);
+            }
+            return SaveGraph("Reef near", g);
         }
 
         /// <summary>

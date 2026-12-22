@@ -93,6 +93,32 @@ float4 MomentumCell(int2 i)
 
 bool Finite(float x) { return (asuint(x) & 0x7f800000u) != 0x7f800000u; }
 
+#ifdef QW_WORLD
+// The great wave does not use the solver at all: from just before its foot on until its last water is gone, the whole beach is told by the very
+// formula that moves the open sea. Two workings of one wave never met at the rim, and water this deep breaks up in the solver.
+// 1 where it is told, 0 where the solver goes on; between them a few metres before its foot, and the last seconds.
+float TsunamiHolds(float2 at)
+{
+    float age = TsunamiAge();
+    return age < 0.0 ? 0.0 : (1.0 - smoothstep(4.0, 16.0, TsunamiAhead(dot(at, _SwellHeading.xy), age))) * smoothstep(0.0, 3.0, TSUNAMI_LASTS - age);
+}
+bool Flooded(float2 at)
+{
+    [branch] if (_QWTsunami <= 0.0) return false;
+    return TsunamiHolds(at) >= 1.0;
+}
+float4 TsunamiCell(float2 at, float bed)
+{
+    float age = TsunamiAge(), along = dot(at, _SwellHeading.xy), ahead = TsunamiAhead(along, age), rise = TsunamiRise(along, age);
+    // Rough on its face and crest only; what it leaves behind is smooth. None at the rim, where it meets the open sea.
+    float chop = smoothstep(-13.0, -4.0, ahead) * smoothstep(1.5, 8.0, 0.5 * _Domain - max(abs(at.x), abs(at.y)))
+               * 0.6 * (0.16 * sin(1.9 * at.x + 0.7 * at.y + 2.3 * age) + 0.12 * sin(1.1 * at.y - 2.6 * at.x - 3.1 * age) + 0.09 * sin(4.3 * at.x + 3.7 * at.y + 4.0 * age));
+    // It comes in with the wave, and runs off again behind it.
+    float pace = min(0.9 * max(rise, 0.0), 5.0) * smoothstep(-30.0, -8.0, ahead) - 0.9 * saturate(rise) * smoothstep(-20.0, -45.0, ahead);
+    return float4(max(SEA_LEVEL + rise + chop * saturate(rise) * 1.6 - bed, 0.0), pace * _SwellHeading.xy, bed);
+}
+#endif
+
 float4 ContinuityCell(int2 i)
 {
     float4 C = At(i), E = At(i + int2(1, 0)), S = At(i + int2(0, 1)), W = At(i + int2(-1, 0)), N = At(i + int2(0, -1));
@@ -105,30 +131,17 @@ float4 ContinuityCell(int2 i)
     s.x = max(s.x - 0.002 * _Dt * smoothstep(0.02, 0.3, C.w - SEA_LEVEL), 0.0);
 
 #ifdef QW_WORLD
-    // The great wave passes as it is worked out, over sea and land; only then its water runs off by itself.
+    // Where the great wave goes over from the solver's water to its own, see TsunamiCell.
     [branch] if (_QWTsunami > 0.0)
     {
         float2 at = CellPosition(i);
-        float age = TsunamiAge(), along = dot(at, _SwellHeading.xy), ahead = TsunamiAhead(along, age);
-        // Over the sea it stays told until the high water is gone: let go in between, water this deep broke up into spikes.
-        float sea = 1.0 - smoothstep(-1.2, -0.4, s.w);
-        float holds = age < 0.0 ? 0.0 : (1.0 - smoothstep(4.0, 16.0, ahead)) * max(smoothstep(-75.0, -35.0, ahead), sea);
-        [branch] if (holds > 0.0)
-        {
-            // Rough on its face and crest only; what it leaves behind is smooth.
-            float chop = smoothstep(-13.0, -4.0, ahead) * 0.6 * (0.16 * sin(1.9 * at.x + 0.7 * at.y + 2.3 * age) + 0.12 * sin(1.1 * at.y - 2.6 * at.x - 3.1 * age) + 0.09 * sin(4.3 * at.x + 3.7 * at.y + 4.0 * age));
-            float rise = TsunamiRise(along, age), deep = max(SEA_LEVEL + rise + chop * saturate(rise) * 1.6 - s.w, 0.0);
-            // On land it only comes by it; what goes back finds its own way.
-            // As long as it is deep it stands as told, or water this deep and steep would break up from cell to cell.
-            float wall = max(smoothstep(-42.0, -28.0, ahead), sea);
-            float f = holds * (1.0 - exp(-_Dt * lerp(deep > s.x ? 14.0 : lerp(10.0, 1.2, smoothstep(-1.0, 0.2, s.w)), 400.0, wall)));
-            s.x = lerp(s.x, deep, f);
-            s.yz = lerp(s.yz, min(0.9 * max(rise, 0.0), 5.0) * smoothstep(-30.0, -8.0, ahead) * _SwellHeading.xy, f * wall);
-        }
+        float holds = TsunamiHolds(at);
+        [branch] if (holds > 0.0) s.xyz = lerp(s.xyz, TsunamiCell(at, s.w).xyz, holds * holds);
     }
 #endif
 #ifdef QW_WORLD
     // A wave that breaks into a tunnel, see Tube.hlsl: carried as told until it falls in, then its white water runs on by itself.
+    [branch] if (_QWSetWaves > 5.0)
     {
         float rise, u, b, holds = TubeHolds(CellPosition(i), rise, u, b);
         if (holds > 0.0)
@@ -141,16 +154,24 @@ float4 ContinuityCell(int2 i)
     }
 #endif
     // The rim follows the swell and swallows outgoing waves.
+#ifdef QW_WORLD
+    const float rim = RIM;
+#else
     const float rim = 6.0;
+#endif
     float2 p = CellPosition(i);
     float e = 0.5 * _Domain - max(abs(p.x), abs(p.y));
-    if (e < rim)
+    [branch] if (e < rim)
     {
         float q = 1.0 - e / rim;
         float f = (1.0 - exp(-_Dt * 14.0 * q * q)) * smoothstep(0.1, 0.6, -C.w);
-        SeaSample w = SeaAt(p);
 #ifdef QW_WORLD
-        AddTsunami(p, w);
+        float4 told = SEA_AT_RIM(p);
+        SeaSample w = (SeaSample)0;
+        w.height = told.x;
+        w.velocity = told.yz;
+#else
+        SeaSample w = SeaAt(p);
 #endif
         s.x = lerp(s.x, max(w.height + SEA_LEVEL - s.w, 0.0), f);
         s.yz = lerp(s.yz, w.velocity, f);
@@ -164,6 +185,10 @@ void SurfaceCell(int2 i, out float4 foamOut, out float4 surfOut)
 {
     float4 C = At(i), E = At(i + int2(1, 0)), S = At(i + int2(0, 1)), W = At(i + int2(-1, 0)), N = At(i + int2(0, -1));
     float sand = SandAt(i);
+#ifdef DRY_LAND
+    // Dry sand with dry sand around it, a third of the map: nothing to work out.
+    [branch] if (max(C.x, max(max(E.x, W.x), max(S.x, N.x))) <= DRY) { foamOut = 0.0; surfOut = float4(sand, -0.05, 0, 0); return; }
+#endif
     float h = C.x, z = C.x + C.w;
     float2 vel = 0.5 * float2(W.y + C.y, N.z + C.z);
     float speed = length(vel);
@@ -200,6 +225,19 @@ void SurfaceCell(int2 i, out float4 foamOut, out float4 surfOut)
     float rolls, tubeU, tubeB, calms = TubeHolds(CellPosition(i), rolls, tubeU, tubeB);
     calms *= 1.0 - smoothstep(1.4, 1.8, tubeB); // the wall inside a tunnel is steep, but water
     breaking = max(breaking * (1.0 - calms), h > DRY && tubeB > 0.0 ? TubeFoam(tubeU, tubeB) : 0.0);
+    // The solver's own wave, curling over: its water is drawn no higher than the wall of the tunnel, and foams where the lip comes down.
+    float curlU, curlB, lid, curls = CurlOver(CellPosition(i), curlU, curlB, lid);
+    [branch] if (curls > 0.0 && h > DRY)
+    {
+        float open_ = curls * smoothstep(-0.05, 0.3, curlB) * (1.0 - CURL_FALLS(curlB)) * smoothstep(-1.3, -0.8, curlU) * (1.0 - smoothstep(1.3, 1.9, curlU));
+        float down = open_ * max(height - max(lid, C.w), 0.0);
+        height -= down;
+        depth -= down;
+        slope *= 1.0 - open_;
+        float calm_ = curls * smoothstep(-1.1, -0.6, curlB) * (1.0 - smoothstep(1.4, 1.8, curlB));
+        calms = max(calms, calm_);
+        breaking = max(breaking * (1.0 - calm_), curlB > 0.0 ? curls * TubeFoam(curlU, curlB) : 0.0);
+    }
 #endif
     float into = max(max(W.y, 0.0) * smoothstep(0.02, 0.10, E.w - z), max(-C.y, 0.0) * smoothstep(0.02, 0.10, W.w - z))
                + max(max(N.z, 0.0) * smoothstep(0.02, 0.10, S.w - z), max(-C.z, 0.0) * smoothstep(0.02, 0.10, N.w - z));
@@ -234,7 +272,9 @@ void SurfaceCell(int2 i, out float4 foamOut, out float4 surfOut)
     f.x = min(f.x, max(most, 0.97 * FoamAt(back).x));
     f.x = max(f.x * exp(-_FrameDt * pace * (0.11 + 0.45 * f.x)) - 0.012 * _FrameDt, 0.0);
 #ifdef QW_WORLD
-    f.x = max(f.x, 1.6 * great); // at once, as out at sea: the great wave comes in over the rim
+    // At once, as out at sea: the great wave comes in over the rim. Behind it no more than out there either, or the beach's square shows.
+    if (_QWTsunami > 0.0 && TsunamiAge() > 0.0) f.x = min(f.x, lerp(1.6 * great, 2.0, smoothstep(-26.0, -8.0, TsunamiAhead(dot(CellPosition(i), _SwellHeading.xy), TsunamiAge()))));
+    f.x = max(f.x, 1.6 * great);
 #endif
     f.z = min(f.z, 1.0) * exp(-_FrameDt / lerp(1.2, 5.0, smoothstep(0.02, 0.5, h)));
 #ifdef QW_WORLD

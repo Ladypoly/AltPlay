@@ -27,6 +27,10 @@ Material:
         m_Texture: {fileID: 2800000, guid: 06faf3f9cd238774c9a74c314fecda70, type: 2}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _Curls:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _Dig:
         m_Texture: {fileID: 8600000, guid: 9a39dfa43e4437140956fa133142cb76, type: 2}
         m_Scale: {x: 1, y: 1}
@@ -39,7 +43,15 @@ Material:
         m_Texture: {fileID: 8600000, guid: 1e1b2302f132d8043844d26e7837269a, type: 2}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _Rim:
+        m_Texture: {fileID: 8600000, guid: 68e1750547c5824448645e42740f1fc8, type: 2}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _State:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Swell:
         m_Texture: {fileID: 0}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
