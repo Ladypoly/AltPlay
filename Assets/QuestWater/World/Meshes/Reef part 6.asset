@@ -17,8 +17,8 @@ Mesh:
     firstVertex: 0
     vertexCount: 10426
     localAABB:
-      m_Center: {x: 64.461464, y: -3.7882986, z: -2.4239817}
-      m_Extent: {x: 7.1266174, y: 3.1457057, z: 8.218939}
+      m_Center: {x: 0, y: 0, z: 0}
+      m_Extent: {x: 0, y: 0, z: 0}
   m_Shapes:
     vertices: []
     shapes: []

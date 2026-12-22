@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using BS;
 using BS.VisualScripting;
 using Unity.VisualScripting;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 
 namespace QuestWater.EditorTools
 {
@@ -16,9 +18,10 @@ namespace QuestWater.EditorTools
     /// </summary>
     public static partial class WorldSetup
     {
-        const int Crystals = 1, IcePieces = 90;
+        const int Crystals = 1, IcePieces = 230;
         const float IceLong = 2.8f, IceLasts = 25; // metres of one solid piece; seconds until it melts
-        const float IceCruise = 14; // metres a second on the level; downhill there is no end to it
+        const float IceBank = 38; // degrees that a tight curve leans, at most
+        const float IceCruise = 20; // metres a second on the level; downhill there is no end to it
         const float IceFront = 1.1f; // so far ahead of the feet it grows
 
         /// <summary>One crystal and all that belongs to it. It waits far below until a chest gives it out, see WorldTreasure.cs.</summary>
@@ -64,65 +67,23 @@ namespace QuestWater.EditorTools
             own.Set("chest", chest);
 
             // The sled: a place to stand on, and what the ice grows from.
-            var sled = new GameObject("Ice sled " + (i + 1)).transform;
-            sled.position = new Vector3(3 * i, -60, 0);
-            var moves = sled.gameObject.AddComponent<Rigidbody>();
-            moves.useGravity = false;
-            moves.mass = 1500;
-            moves.angularDamping = 0;
-            moves.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
-            moves.interpolation = RigidbodyInterpolation.Interpolate;
-            sled.gameObject.AddComponent<BSWorldObject>();
-            var sync = sled.gameObject.AddComponent<BSSyncedObject>();
-            Set(sync, "kinematicIfNotOwned", p => p.boolValue = true);
-            foreach (string never in new[] { "takeOwnershipOnProximity", "takeOwnershipOnCollision" }) Set(sync, never, p => p.boolValue = false);
-            Set(sync, "resetAfterSeconds", p => p.floatValue = 0);
-            var seat = Seat(sled, "Slides", Vector3.zero, 0, Vector3.one * 0.01f);
-            UnityEngine.Object.DestroyImmediate(seat.GetComponent<BoxCollider>()); // nobody clicks on it, the crystal puts them there
-            Set(seat, "useExitPosition", p => p.boolValue = false);
-            Set(seat, "unseatOnMove", p => p.boolValue = false);
+            var (sled, seat) = Sled("Ice sled " + (i + 1), new Vector3(3 * i, -60, 0));
             Set(seat, "viewMode", p => p.intValue = (int)SeatViewMode.UprightIndependent); // one goes where one points, and looks where one likes
-            seat.ShowRuntimeVisual = false;
-            seat.PersonalPoseMode = SeatPersonalPoseMode.UseSeatPose;
-            seat.Pose = Surfer;
 
             var kept = Vars(sled.gameObject);
             var front = Place("Front", new Vector3(0, 0, IceFront), sled).transform;
-            // Several, by turns: a trail that rests goes on drawing to where it is taken, and a new piece must not hang on the last one.
-            var rest = new GameObject("Ice tracks " + (i + 1)).transform;
-            var tracks = new AotList();
-            var trails = new AotList();
-            for (int n = 0; n < 3; n++)
-            {
-                var track = Place("Track " + (n + 1), new Vector3(0, -60, 0), rest).transform;
-                tracks.Add(track);
-                foreach (var (name, x, wide, material) in new[] { ("Top", 0f, 2.3f, ice), ("Icicles left", -0.72f, 0.08f, hangs), ("Icicles right", 0.72f, 0.08f, hangs) })
-                {
-                    var t = new GameObject(name).AddComponent<TrailRenderer>();
-                    t.transform.SetParent(track, false);
-                    t.transform.SetLocalPositionAndRotation(new Vector3(x, x == 0 ? 0 : -0.03f, 0), Quaternion.Euler(90, 0, 0));
-                    t.sharedMaterial = material;
-                    t.alignment = LineAlignment.TransformZ;
-                    t.textureMode = LineTextureMode.Static;
-                    t.time = IceLasts;
-                    t.minVertexDistance = 0.45f;
-                    t.widthMultiplier = wide;
-                    t.widthCurve = new AnimationCurve(new Keyframe(0, 0.8f), new Keyframe(0.012f, 1), new Keyframe(0.9f, 1), new Keyframe(1, 0.45f));
-                    // How far the ice has grown there, and at the other end how much of it is left.
-                    t.colorGradient = new Gradient
-                    {
-                        alphaKeys = new[] { new GradientAlphaKey(0.4f, 0), new GradientAlphaKey(1, 0.014f), new GradientAlphaKey(1, 0.85f), new GradientAlphaKey(0, 1) },
-                        colorKeys = new[] { new GradientColorKey(Color.white, 0) },
-                    };
-                    t.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                    t.receiveShadows = false;
-                    t.emitting = false;
-                    trails.Add(t);
-                }
-            }
-            kept.Set("tracks", tracks);
-            kept.Set("trails", trails);
-            kept.Set("track", 0f);
+            // What is seen of the ice is one ribbon. Its shader lays it through the places that the graph below writes down in a picture, and on to where
+            // the ribbon itself is: right ahead of the feet, in every frame.
+            var ring = new Texture2D(IceRing, 2, GraphicsFormat.R32G32B32A32_SFloat, TextureCreationFlags.None) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Repeat };
+            ring.SetPixels(new Color[2 * IceRing]);
+            ring.Apply(false);
+            ring = Put(ring, $"{Folder}/Ice track {i + 1}.asset");
+            foreach (var m in new[] { ice, hangs }) { m.SetTexture("_Ring", ring); EditorUtility.SetDirty(m); }
+            var ribbon = Draw(front, "Ribbon", Put(IceRibbon(), $"{Folder}/Meshes/Ice ribbon.asset"), ice);
+            ribbon.GetComponent<MeshRenderer>().sharedMaterials = new[] { ice, hangs };
+            ribbon.gameObject.SetActive(false);
+            kept.Set("ring", ring);
+            kept.Set("ribbon", ribbon.gameObject);
             var puff = Draw(front, "Puff", Put(Quads(Enumerable.Repeat(1f, 34), 5), $"{Folder}/Meshes/Ice puff.asset"), frost);
             puff.gameObject.SetActive(false);
 
@@ -146,14 +107,14 @@ namespace QuestWater.EditorTools
             Run(sled.gameObject, GrowGraph());
             Run(sled.gameObject, SwellGraph(false));
             foreach (string v in new[] { "pull", "pulled", "edge", "state", "since", "ended", "sat", "brake", "flying", "flat", "speed", "heading", "pitch", "ground", "floor", "rise",
-                "pace", "slope", "at", "lays", "quiet", "piece", "tail", "alive", "stirs", "floe at", "_QWSwellOpen", "_QWSwellUnder", "_QWSwellSlope", "next swell" }) kept.Set(v, 0f);
-            foreach (string v in new[] { "a", "b", "from", "to" }) kept.Set(v, Vector3.zero);
+                "pace", "slope", "at", "lays", "quiet", "piece", "tail", "alive", "stirs", "bank", "yaw", "knot", "along", "kind", "floe at", "_QWSwellOpen", "_QWSwellUnder", "_QWSwellSlope", "next swell" }) kept.Set(v, 0f);
+            foreach (string v in new[] { "a", "b", "from", "to", "knot at", "knot was" }) kept.Set(v, Vector3.zero);
             foreach (string v in new[] { "was", "last", "home" }) kept.Set(v, sled.position);
             kept.Set("crystal", tool.gameObject);
             kept.Set("seat", seat);
+            kept.Set("leans", seat.transform);
             kept.Set("times", new AotList());
             kept.Set("front", front);
-            kept.Set("rest", rest);
             kept.Set("pool", pool);
             kept.Set("all ice", all.gameObject);
             kept.Set("floe", floe.gameObject);
@@ -164,11 +125,43 @@ namespace QuestWater.EditorTools
             return tool.gameObject;
         }
 
-        static void IceCarries()
+        const int IceRing = 256; // places of the ice that are remembered, somewhat more than there are solid pieces
+
+        /// <summary>Two ribbons: the ice, and the icicles under both its edges. x: which place, y: how far on from it, z: the side, uv.y: across, or down.</summary>
+        static Mesh IceRibbon()
+        {
+            const int rows = 5;
+            var points = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            int[] Strips(float side, float other)
+            {
+                var all = new List<int>();
+                for (int k = 0; k < IceRing; k++)
+                    for (int r = 0; r < rows; r++)
+                    {
+                        int at = points.Count;
+                        foreach (var (z, v) in new[] { (side, 0f), (other, 1f) }) { points.Add(new Vector3(k, r / (rows - 1f), z)); uvs.Add(new Vector2(0, v)); }
+                        if (r < rows - 1) all.AddRange(new[] { at, at + 2, at + 1, at + 1, at + 2, at + 3 });
+                    }
+                return all.ToArray();
+            }
+            var top = Strips(-1, 1);
+            var under = Strips(-1, -1).Concat(Strips(1, 1)).ToArray();
+            var mesh = new Mesh { subMeshCount = 2 };
+            mesh.SetVertices(points);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(top, 0, false);
+            mesh.SetTriangles(under, 1, false);
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 2000); // it reaches far back from where it is
+            return mesh;
+        }
+
+        static void IceCarries(Transform ice)
         {
             var o = new GameObject("Ice carries this player");
             Run(o, CarryGraph());
-            foreach (string v in new[] { "slide", "way", "on" }) Vars(o).Set(v, 0f);
+            foreach (string v in new[] { "slide", "way", "on", "stands" }) Vars(o).Set(v, 0f);
+            Vars(o).Set("sleds", IceSleds(ice));
         }
 
         // ---------------------------------------------------------------- graphs
@@ -345,7 +338,7 @@ namespace QuestWater.EditorTools
                 Holds(no, "ground", -99, y + 400);
                 return Joined(g, y, yes, no);
             }
-            ValueOutput Water(ValueOutput z, float x, float y) => Plus(g, M("Lerp", x, y, Level(g, Wave(g, z, x - 2600, y), z, x - 1300, y), K("_QWSwellUnder", x - 300, y + 200), K("_QWSwellOpen", x - 300, y + 300)), Global(g, "_QWSurge", x - 100, y + 400), x + 150, y);
+            ValueOutput Water(ValueOutput z, float x, float y) => Plus(g, M("Lerp", x, y, Level(g, Rolls(g, z, x - 2600, y), z, x - 1300, y), K("_QWSwellUnder", x - 300, y + 200), K("_QWSwellOpen", x - 300, y + 300)), Global(g, "_QWSurge", x - 100, y + 400), x + 150, y);
 
             var s = new Steps(g, Often(g, "next ice", SurfTick, -4000, 0, slower: M("Lerp", -4100, 300, 0.1f, SurfTick, K("state", -4300, 300))), -3000);
             {
@@ -353,6 +346,13 @@ namespace QuestWater.EditorTools
                 mine.name.SetDefaultValue("mine");
                 Kept(g, "crystal", s.x - 500, 200).ConnectToValid(mine.@object);
                 Holds(s, "pull", Sum(g, mine.value, 1, 0, s.x - 150, 200), 0);
+            }
+            {
+                // Whoever holds the trigger is on a sled of their own, and not on one that follows, see WorldIceRide.cs.
+                var says = SetGlobal(g, "SetGlobalFloat", typeof(float), s.x, 0);
+                Give(says, 0, "_QWIceLead");
+                M("Lerp", s.x - 50, 200, Global(g, "_QWIceLead", s.x - 300, 200), Clock(g, s.x - 300, 300), M("Max", s.x - 200, 400, K("pull", s.x - 400, 400), M("Min", s.x - 300, 500, K("state", s.x - 450, 500), 1f))).ConnectToValid(says.inputParameters[1]);
+                s.Next(says.enter, says.exit);
             }
             Holds(s, "edge", Less(g, K("pull", s.x - 400, 200), K("pulled", s.x - 400, 300), s.x - 200, 200), 0);
             Holds(s, "pulled", K("pull", s.x - 200, 200), 0);
@@ -362,7 +362,7 @@ namespace QuestWater.EditorTools
             {
                 // Off it goes: as fast as they still are from the last slide.
                 const float y = -1000;
-                Holds(free, "speed", M("Max", free.x - 100, y + 200, Times(g, K("speed", free.x - 500, y + 200), M("InverseLerp", free.x - 400, y + 350, 4f, 3.9f, Since("ended", free.x - 600, y + 350)), 1, free.x - 250, y + 200), 6f), y);
+                Holds(free, "speed", M("Max", free.x - 100, y + 200, Times(g, K("speed", free.x - 500, y + 200), M("InverseLerp", free.x - 400, y + 350, 4f, 3.9f, Since("ended", free.x - 600, y + 350)), 1, free.x - 250, y + 200), 9f), y);
                 Holds(free, "heading", Wished(free.x - 100, y + 200), y);
                 foreach (string v in new[] { "pitch", "sat", "brake", "flying" }) Holds(free, v, 0, y);
                 Holds(free, "since", Clock(g, free.x - 200, y + 200), y);
@@ -451,7 +451,7 @@ namespace QuestWater.EditorTools
             // Where to: it turns after the crystal, only a little in the air.
             s.x += 1000;
             Holds(s, "heading", M("MoveTowardsAngle", s.x - 100, 200, K("heading", s.x - 400, 200),
-                M("LerpAngle", s.x - 250, 350, K("heading", s.x - 500, 350), Wished(s.x - 500, 450), Sum(g, K("brake", s.x - 500, 700), -0.2f, 0.2f, s.x - 400, 700)), M("Lerp", s.x - 250, 900, 4.6f, 1.5f, K("flying", s.x - 400, 900))), 0);
+                M("LerpAngle", s.x - 250, 350, K("heading", s.x - 500, 350), Wished(s.x - 500, 450), Sum(g, K("brake", s.x - 500, 700), -0.2f, 0.2f, s.x - 400, 700)), M("Lerp", s.x - 250, 900, 5f, 1.8f, K("flying", s.x - 400, 900))), 0);
             s.x += 300;
             var (air, slides) = Fork(s, K("flying", s.x, 200), true, 0.5f, 0);
             Holds(air, "rise", Sum(g, K("rise", air.x - 300, -800), 1, -9.8f * SurfTick, air.x - 150, -800), -1000);
@@ -459,12 +459,14 @@ namespace QuestWater.EditorTools
             // Close above the water or the ground it only goes along it, and it climbs less the higher it is.
             s.x += 900;
             var down = M("Lerp", s.x - 300, 500, 0f, -50f, M("InverseLerp", s.x - 450, 500, 0.15f, 1.6f, Less(g, Lies(g, "y", s.x - 800, 500), K("floor", s.x - 800, 650), s.x - 600, 500)));
-            var up = M("Lerp", s.x - 300, 800, 35f, 0f, M("InverseLerp", s.x - 450, 800, 18f, 30f, Lies(g, "y", s.x - 700, 800)));
+            var up = M("Lerp", s.x - 300, 800, 38f, 0f, M("InverseLerp", s.x - 450, 800, 35f, 60f, Lies(g, "y", s.x - 700, 800)));
             Holds(s, "pitch", M("MoveTowards", s.x - 50, 200, K("pitch", s.x - 300, 200), M("Clamp", s.x - 150, 350, Times(g, Times(g, Points("y", s.x - 600, 350), null, 62, s.x - 450, 350), Sum(g, K("brake", s.x - 600, 950), -1, 1, s.x - 450, 950), 1, s.x - 300, 350), down, up), 2.6f), 0);
             s.x += 900;
-            var weighs = Times(g, M("Sin", s.x - 500, 400, Times(g, K("pitch", s.x - 800, 400), null, Mathf.Deg2Rad, s.x - 650, 400)), null, -8.8f, s.x - 350, 400);
-            var gains = Plus(g, Plus(g, Times(g, M("Max", s.x - 500, 600, Sum(g, K("speed", s.x - 800, 600), -1, IceCruise, s.x - 650, 600), 0f), null, 1.4f, s.x - 350, 600), Times(g, M("Max", s.x - 500, 800, Sum(g, K("speed", s.x - 800, 800), 1, -IceCruise, s.x - 650, 800), 0f), null, -0.12f, s.x - 350, 800), s.x - 250, 600), weighs, s.x - 150, 500);
-            Holds(s, "speed", M("Max", s.x - 50, 200, Plus(g, K("speed", s.x - 300, 200), Times(g, M("Lerp", s.x - 100, 1000, gains, -15f, K("brake", s.x - 300, 1000)), null, SurfTick, s.x + 50, 1000), s.x - 150, 200), Sum(g, K("brake", s.x - 300, 1200), -5, 5, s.x - 150, 1200)), 0);
+            // Uphill costs next to nothing, downhill gives a lot.
+            var steep = M("Sin", s.x - 500, 400, Times(g, K("pitch", s.x - 800, 400), null, Mathf.Deg2Rad, s.x - 650, 400));
+            var weighs = Plus(g, Times(g, M("Max", s.x - 420, 300, steep, 0f), null, -2, s.x - 350, 300), Times(g, M("Min", s.x - 420, 400, steep, 0f), null, -15, s.x - 350, 400), s.x - 250, 400);
+            var gains = Plus(g, Plus(g, Times(g, M("Max", s.x - 500, 600, Sum(g, K("speed", s.x - 800, 600), -1, IceCruise, s.x - 650, 600), 0f), null, 2.4f, s.x - 350, 600), Times(g, M("Max", s.x - 500, 800, Sum(g, K("speed", s.x - 800, 800), 1, -IceCruise, s.x - 650, 800), 0f), null, -0.12f, s.x - 350, 800), s.x - 250, 600), weighs, s.x - 150, 500);
+            Holds(s, "speed", M("Max", s.x - 50, 200, Plus(g, K("speed", s.x - 300, 200), Times(g, M("Lerp", s.x - 100, 1000, gains, -22f, K("brake", s.x - 300, 1000)), null, SurfTick, s.x + 50, 1000), s.x - 150, 200), Sum(g, K("brake", s.x - 300, 1200), -5, 5, s.x - 150, 1200)), 0);
             Holds(s, "flat", Times(g, K("speed", s.x - 600, 200), M("Cos", s.x - 450, 300, Times(g, K("pitch", s.x - 750, 300), null, Mathf.Deg2Rad, s.x - 600, 300)), 1, s.x - 350, 200), 0);
             s = Joined(g, 0, air, s);
 
@@ -480,7 +482,7 @@ namespace QuestWater.EditorTools
             s = glides;
             s.x += 900;
             Holds(s, "rise", M("Clamp", s.x - 50, 200, M("Max", s.x - 200, 200, M("Lerp", s.x - 280, 200, Times(g, K("speed", s.x - 600, 200), M("Sin", s.x - 450, 300, Times(g, K("pitch", s.x - 750, 300), null, Mathf.Deg2Rad, s.x - 600, 300)), 1, s.x - 350, 200), Sum(g, Less(g, K("floor", s.x - 700, 800), Lies(g, "y", s.x - 700, 950), s.x - 500, 800), 3, 0, s.x - 350, 800), K("brake", s.x - 400, 1100)),
-                Sum(g, Less(g, K("floor", s.x - 700, 500), Lies(g, "y", s.x - 700, 650), s.x - 500, 500), 7, 0, s.x - 350, 500)), -40f, 15f), 0);
+                Sum(g, Less(g, K("floor", s.x - 700, 500), Lies(g, "y", s.x - 700, 650), s.x - 500, 500), 7, 0, s.x - 350, 500)), -60f, 40f), 0);
             s = Joined(g, 0, floats, s);
             s.x += 800;
             var goesAt = Triple(g, s.x, 0);
@@ -538,32 +540,16 @@ namespace QuestWater.EditorTools
                 Holds(q, "to", Kept(g, to, q.x - 200, y + 200), y);
                 Tells(q, "lay", y);
             }
-            ValueOutput Item(string list, ValueOutput which, float x, float y)
+            // kind: 1 the first place of a track, 2 the last, 0 one between.
+            void Marks(Steps q, ValueOutput at, float kind, float y)
             {
-                var item = Add(g, new GetListItem(), x, y);
-                Kept(g, list, x - 200, y).ConnectToValid(item.list);
-                M("RoundToInt", x - 200, y + 150, which).ConnectToValid(item.index);
-                return item.item;
+                Holds(q, "knot at", at, y);
+                Holds(q, "kind", kind, y);
+                Tells(q, "mark", y);
             }
             void Trails(Steps q, bool on, float y)
             {
-                if (on) Holds(q, "track", M("Repeat", q.x - 100, y + 200, Sum(g, K("track", q.x - 400, y + 200), 1, 1, q.x - 250, y + 200), 3f), y);
-                Puts(q, typeof(Transform), "parent", on ? Kept(g, "front", q.x - 200, y + 500) : Kept(g, "rest", q.x - 200, y + 500), y, Item("tracks", K("track", q.x - 500, y + 300), q.x - 200, y + 300));
-                if (on)
-                {
-                    Puts(q, typeof(Transform), "localPosition", Vector3.zero, y, Item("tracks", K("track", q.x - 500, y + 300), q.x - 200, y + 300));
-                    Puts(q, typeof(Transform), "localRotation", Do(g, typeof(Quaternion), "Euler", q.x - 200, y + 600, 0f, 0f, 0f), y, Item("tracks", K("track", q.x - 500, y + 300), q.x - 200, y + 300));
-                }
-                for (int n = 0; n < 3; n++)
-                {
-                    ValueOutput Trail() => Item("trails", Sum(g, K("track", q.x - 700, y + 300), 3, n, q.x - 500, y + 300), q.x - 200, y + 300);
-                    if (on)
-                    {
-                        var clear = Call(g, typeof(TrailRenderer), "Clear", q.x, y, Trail());
-                        q.Next(clear.enter, clear.exit);
-                    }
-                    Puts(q, typeof(TrailRenderer), "emitting", on, y, Trail());
-                }
+                if (on) Turned(q, "ribbon", true, y);
                 foreach (string what in new[] { "mist", "puff" }) Turned(q, what, on, y);
                 var hiss = Call(g, typeof(AudioSource), on ? "Play" : "Stop", q.x, y, Kept(g, "hiss", q.x - 200, y + 200));
                 q.Next(hiss.enter, hiss.exit);
@@ -571,18 +557,30 @@ namespace QuestWater.EditorTools
 
             var s = new Steps(g, Often(g, "next growth", SurfTick, -4000, 0, slower: M("Lerp", -4100, 300, 0.25f, SurfTick, K("stirs", -4300, 300))), -3000);
             ValueOutput Tilt(float x, float y) => M("Abs", x, y, M("DeltaAngle", x - 150, y, 0f, Along(g, Of(g, typeof(Transform), "eulerAngles", x - 450, y), "x", x - 300, y)));
+            ValueOutput Yaw(float x, float y) => Along(g, Of(g, typeof(Transform), "eulerAngles", x - 200, y), "y", x, y);
             Holds(s, "stirs", M("Max", s.x - 100, 200, M("InverseLerp", s.x - 300, 200, -21f, -20f, Lies(g, "y", s.x - 500, 200)), M("InverseLerp", s.x - 300, 400, 0f, 0.1f, Less(g, K("alive", s.x - 700, 400), Clock(g, s.x - 700, 500), s.x - 500, 400))), 0);
             var (awake, sleeps) = Fork(s, K("stirs", s.x, 200), true, 0.5f, 0);
             Holds(sleeps, "was", Here(sleeps.x - 200, 700), 500);
             Holds(sleeps, "at", Clock(g, sleeps.x - 200, 700), 500);
+            Holds(sleeps, "yaw", Yaw(sleeps.x - 200, 700), 500);
+            Turned(sleeps, "ribbon", false, 500);
             s = awake;
             s.x += 600;
             var took = M("Max", s.x - 300, 500, Less(g, Clock(g, s.x - 700, 500), K("at", s.x - 700, 600), s.x - 500, 500), 0.005f);
             Holds(s, "pace", Part(Apart(Here(s.x - 500, 200), Kept(g, "was", s.x - 500, 300), s.x - 300, 200), took, s.x - 100, 200), 0);
+            // Curves lean, the more the tighter and the faster: the ice, and whoever lays it.
+            s.x += 600;
+            var turns = Part(M("DeltaAngle", s.x - 500, 200, K("yaw", s.x - 700, 200), Yaw(s.x - 700, 300)), took, s.x - 350, 200);
+            Holds(s, "bank", M("Lerp", s.x - 50, 200, K("bank", s.x - 200, 100), M("Clamp", s.x - 100, 300, Times(g, turns, K("pace", s.x - 400, 400), 0.022f, s.x - 200, 300), -IceBank, IceBank), 0.2f), 0);
+            Holds(s, "yaw", Yaw(s.x - 200, 200), 0);
+            foreach (string leans in new[] { "front", "leans" })
+                Puts(s, typeof(Transform), "localRotation", Do(g, typeof(Quaternion), "Euler", s.x - 100, 300, 0f, 0f, Times(g, K("bank", s.x - 400, 300), null, -1, s.x - 250, 300)), 0, Kept(g, leans, s.x - 200, 200));
             // Nought while it slides. Not when it is fetched or sent away: that is far too fast.
             s.x += 800;
-            var slidesNow = M("Min", s.x - 300, 400, M("InverseLerp", s.x - 500, 400, 0.7f, 0.8f, K("pace", s.x - 700, 400)), M("Min", s.x - 400, 550, M("InverseLerp", s.x - 550, 550, 71f, 70f, K("pace", s.x - 700, 550)), M("Min", s.x - 450, 700, M("InverseLerp", s.x - 550, 900, 2.6f, 2.5f, Tilt(s.x - 700, 900)), M("InverseLerp", s.x - 550, 700, -21f, -20f, Lies(g, "y", s.x - 700, 700)))));
-            Holds(s, "quiet", Times(g, Sum(g, K("quiet", s.x - 500, 200), 1, SurfTick, s.x - 350, 200), Sum(g, slidesNow, -1, 1, s.x - 200, 400), 1, s.x - 50, 200), 0);
+            var slidesNow = M("Min", s.x - 300, 400, M("InverseLerp", s.x - 500, 400, 0.7f, 0.8f, K("pace", s.x - 700, 400)), M("Min", s.x - 400, 550, M("InverseLerp", s.x - 550, 550, 111f, 110f, K("pace", s.x - 700, 550)), M("Min", s.x - 450, 700, M("InverseLerp", s.x - 550, 900, 2.6f, 2.5f, Tilt(s.x - 700, 900)), M("InverseLerp", s.x - 550, 700, -21f, -20f, Lies(g, "y", s.x - 700, 700)))));
+            // It has ended when it flies, is sent away, or its rider got off it here. Where it only stands still, the net may have a hitch: then the track goes on.
+            var surely = Sum(g, M("Min", s.x - 500, 1300, M("InverseLerp", s.x - 650, 1300, 2.6f, 2.5f, Tilt(s.x - 800, 1300)), M("Min", s.x - 550, 1450, M("InverseLerp", s.x - 650, 1450, -21f, -20f, Lies(g, "y", s.x - 800, 1450)), M("InverseLerp", s.x - 650, 1600, 3.9f, 3.8f, K("state", s.x - 800, 1600)))), -0.4f, 0.4f + SurfTick, s.x - 350, 1300);
+            Holds(s, "quiet", Times(g, Plus(g, K("quiet", s.x - 500, 200), surely, s.x - 350, 200), Sum(g, slidesNow, -1, 1, s.x - 200, 400), 1, s.x - 50, 200), 0);
             s.x += 1000;
             var level = Do(g, typeof(Vector3), "Magnitude", s.x - 600, 800, Do(g, typeof(Vector3), "ProjectOnPlane", s.x - 750, 800, Do(g, typeof(Vector3), "op_Subtraction", s.x - 900, 800, Here(s.x - 1100, 800), Kept(g, "was", s.x - 1100, 900)), Vector3.up));
             var climbs = M("Clamp", s.x - 200, 500, Part(Less(g, Lies(g, "y", s.x - 800, 500), Along(g, Kept(g, "was", s.x - 950, 600), "y", s.x - 800, 600), s.x - 600, 500), M("Max", s.x - 500, 800, level, 0.03f), s.x - 350, 500), -1.2f, 1.2f);
@@ -610,20 +608,24 @@ namespace QuestWater.EditorTools
                 var (begins, goes) = Fork(slides, K("lays", slides.x, 200), false, 0.5f, 0);
                 Holds(begins, "lays", 1, 0);
                 Holds(begins, "slope", 0, 0);
+                Holds(begins, "bank", 0, 0);
                 foreach (string v in new[] { "a", "b" }) Holds(begins, v, Here(begins.x - 200, 200), 0);
                 Trails(begins, true, 0);
+                Marks(begins, Here(begins.x - 200, 200), 1, 0);
                 var chime = Call(g, typeof(AudioSource), "Play", begins.x, 0, Kept(g, "chime", begins.x - 200, 200));
                 begins.Next(chime.enter, chime.exit);
                 var (far, near) = Fork(goes, Apart(Here(goes.x - 100, 700), Kept(g, "b", goes.x - 100, 800), goes.x + 100, 700), true, IceLong, 500);
                 Lays(far, "a", "b", 500);
                 Holds(far, "a", Kept(g, "b", far.x - 200, 700), 500);
                 Holds(far, "b", Here(far.x - 200, 700), 500);
+                Marks(far, Kept(g, "b", far.x - 200, 700), 0, 500);
 
-                var (stops, idle) = Fork(rests, Times(g, K("lays", rests.x - 100, 1700), M("InverseLerp", rests.x - 100, 1800, 0.12f, 0.121f, K("quiet", rests.x - 300, 1800)), 1, rests.x + 100, 1700), true, 0.5f, 1500);
+                var (stops, idle) = Fork(rests, Times(g, K("lays", rests.x - 100, 1700), M("InverseLerp", rests.x - 100, 1800, 0.4f, 0.401f, K("quiet", rests.x - 300, 1800)), 1, rests.x + 100, 1700), true, 0.5f, 1500);
                 Holds(stops, "lays", 0, 1500);
                 Trails(stops, false, 1500);
                 Lays(stops, "a", "b", 1500);
                 Lays(stops, "b", "last", 1500);
+                Marks(stops, Kept(g, "last", stops.x - 200, 1700), 2, 1500);
                 // Low down it ends in a floe.
                 var (floe, none) = Fork(stops, Along(g, Kept(g, "last", stops.x - 100, 1700), "y", stops.x + 100, 1700), false, 1.8f, 1500);
                 Turned(floe, "floe", true, 1500);
@@ -668,6 +670,55 @@ namespace QuestWater.EditorTools
                 q.Next(takes.enter, takes.exit);
             }
 
+            // ---- one place written down: where and when, how much it leans, how far along, and its kind
+            {
+                var mark = Add(g, new CustomEvent(), -4000, 8000);
+                mark.name.SetDefaultValue("mark");
+                var k = new Steps(g, mark.trigger, -3500);
+                Holds(k, "along", M("Lerp", k.x - 50, 8200, Plus(g, K("along", k.x - 400, 8200), Apart(Kept(g, "knot at", k.x - 600, 8300), Kept(g, "knot was", k.x - 600, 8400), k.x - 400, 8300), k.x - 200, 8200), 0f, M("InverseLerp", k.x - 200, 8500, 0.4f, 0f, M("Abs", k.x - 350, 8500, Sum(g, K("kind", k.x - 650, 8500), 1, -1, k.x - 500, 8500)))), 8000);
+                Holds(k, "knot was", Kept(g, "knot at", k.x - 200, 8200), 8000);
+                void Writes(int row, params ValueOutput[] four)
+                {
+                    var color = Add(g, new InvokeMember(new Member(typeof(Color), ".ctor", new[] { typeof(float), typeof(float), typeof(float), typeof(float) })), k.x, 8000);
+                    for (int n = 0; n < 4; n++) four[n].ConnectToValid(color.inputParameters[n]);
+                    k.Next(color.enter, color.exit);
+                    var set = Add(g, new InvokeMember(new Member(typeof(Texture2D), "SetPixel", new[] { typeof(int), typeof(int), typeof(Color) })), k.x, 8000);
+                    Kept(g, "ring", k.x - 200, 8200).ConnectToValid(set.target);
+                    M("RoundToInt", k.x - 200, 8300, K("knot", k.x - 400, 8300)).ConnectToValid(set.inputParameters[0]);
+                    Give(set, 1, row);
+                    color.result.ConnectToValid(set.inputParameters[2]);
+                    k.Next(set.enter, set.exit);
+                    k.x += 400;
+                }
+                ValueOutput At(string axis) => Along(g, Kept(g, "knot at", k.x - 400, 8200), axis, k.x - 200, 8200);
+                k.x += 400;
+                Writes(0, At("x"), At("y"), At("z"), Clock(g, k.x - 200, 8600));
+                Writes(1, Times(g, K("bank", k.x - 400, 8600), null, Mathf.Deg2Rad, k.x - 200, 8600), K("along", k.x - 200, 8700), K("kind", k.x - 200, 8800), Plain(g, 0, k.x - 200, 8900));
+                var shows = Add(g, new InvokeMember(new Member(typeof(Texture2D), "Apply", Type.EmptyTypes)), k.x, 8000);
+                Kept(g, "ring", k.x - 200, 8200).ConnectToValid(shows.target);
+                k.Next(shows.enter, shows.exit);
+                Holds(k, "knot", M("Repeat", k.x - 100, 8200, Sum(g, K("knot", k.x - 400, 8200), 1, 1, k.x - 250, 8200), (float)IceRing), 8000);
+            }
+
+            // The places of an earlier session may still be in it: the editor keeps them.
+            {
+                var start = new Steps(g, Add(g, new Start(), -4000, 9500).trigger, -3500);
+                var loop = Add(g, new For(), start.x, 9500);
+                loop.firstIndex.SetDefaultValue(0);
+                loop.lastIndex.SetDefaultValue(IceRing);
+                loop.step.SetDefaultValue(1);
+                start.Next(loop.enter, loop.exit);
+                var wipe = Add(g, new InvokeMember(new Member(typeof(Texture2D), "SetPixel", new[] { typeof(int), typeof(int), typeof(Color) })), start.x, 9900);
+                Kept(g, "ring", start.x - 200, 10100).ConnectToValid(wipe.target);
+                loop.currentIndex.ConnectToValid(wipe.inputParameters[0]);
+                Give(wipe, 1, 0);
+                Give(wipe, 2, Color.clear);
+                loop.body.ConnectToValid(wipe.enter);
+                var shows = Add(g, new InvokeMember(new Member(typeof(Texture2D), "Apply", Type.EmptyTypes)), start.x + 300, 9500);
+                Kept(g, "ring", start.x + 100, 9700).ConnectToValid(shows.target);
+                start.Next(shows.enter, shows.exit);
+            }
+
             // ---- one solid piece
             {
                 var lay = Add(g, new CustomEvent(), -4000, 6000);
@@ -677,7 +728,7 @@ namespace QuestWater.EditorTools
                 var piece = Call(g, typeof(Transform), "GetChild", l.x, 6000, Kept(g, "pool", l.x - 200, 6200), M("RoundToInt", l.x - 200, 6300, K("piece", l.x - 400, 6300)));
                 l.Next(piece.enter, piece.exit);
                 l.x += 500;
-                var turn = Do(g, typeof(Quaternion), "LookRotation", l.x - 200, 6500, Do(g, typeof(Vector3), "op_Subtraction", l.x - 400, 6500, Kept(g, "to", l.x - 600, 6500), Kept(g, "from", l.x - 600, 6600)), Vector3.up);
+                var turn = Do(g, typeof(Quaternion), "LookRotation", l.x - 200, 6500, Do(g, typeof(Vector3), "op_Subtraction", l.x - 400, 6500, Kept(g, "to", l.x - 600, 6500), Kept(g, "from", l.x - 600, 6600)), Of(g, typeof(Transform), "up", l.x - 400, 6700, Kept(g, "front", l.x - 600, 6700)));
                 var middle = Do(g, typeof(Vector3), "op_Addition", l.x - 200, 6200, Do(g, typeof(Vector3), "Lerp", l.x - 400, 6200, Kept(g, "from", l.x - 600, 6200), Kept(g, "to", l.x - 600, 6300), 0.5f), Vector3.down * 0.16f);
                 var put = Call(g, typeof(Transform), "SetPositionAndRotation", l.x, 6000, piece.result, middle, turn);
                 l.Next(put.enter, put.exit);
@@ -698,7 +749,8 @@ namespace QuestWater.EditorTools
         }
 
         /// <summary>
-        /// Whoever stands on the ice slides along it, the way they look, downhill faster. The belt under their feet does it, see BeltGraph.
+        /// Whoever steps on the ice slides along it, the way they look: on a sled of their own, see WorldIceRide.cs. Until that has come, and
+        /// where more players are than sleds, the belt under their feet does it, see BeltGraph.
         /// </summary>
         static ScriptGraphAsset CarryGraph()
         {
@@ -738,11 +790,24 @@ namespace QuestWater.EditorTools
             var looks = Do(g, typeof(Vector3), "Dot", s.x - 200, 200, Of(g, typeof(Transform), "forward", s.x - 400, 200, Piece(s.x - 550, 200)), Do(g, typeof(Quaternion), "op_Multiply", s.x - 400, 400, Add(g, new GetLocalUserState(), s.x - 600, 400).userRotation, Vector3.forward));
             Holds(s, "way", M("Sign", s.x - 50, 200, looks), 0);
             s.x += 500;
-            var goal = M("Clamp", s.x - 200, 400, Sum(g, Times(g, Way("y", s.x - 600, 400), K("way", s.x - 600, 550), 1, s.x - 450, 400), -14, 8, s.x - 300, 400), 3.5f, 16f);
-            Holds(s, "slide", M("MoveTowards", s.x - 50, 200, K("slide", s.x - 300, 200), goal, 0.35f), 0);
+            var goal = M("Clamp", s.x - 200, 400, Sum(g, Times(g, Way("y", s.x - 600, 400), K("way", s.x - 600, 550), 1, s.x - 450, 400), -20, 11, s.x - 300, 400), 9f, 26f);
+            Holds(s, "slide", M("MoveTowards", s.x - 50, 200, K("slide", s.x - 300, 200), goal, 0.5f), 0);
             Holds(s, "on", 1, 0);
             s.x += 400;
             foreach (string axis in new[] { "x", "z" }) Leans(s, axis.ToUpper(), Times(g, Way(axis, s.x - 400, 200), Times(g, K("slide", s.x - 400, 350), K("way", s.x - 400, 450), 1, s.x - 250, 350), 1, s.x - 100, 200), 0);
+            Holds(s, "stands", Sum(g, K("stands", s.x - 300, 200), 1, 0.05f, s.x - 150, 200), 0);
+            var which = Call(g, typeof(Transform), "GetSiblingIndex", s.x, 0, Piece(s.x - 200, 200));
+            s.Next(which.enter, which.exit);
+            Says(s, "_QWIceAt", Sum(g, which.result, 1, 0, s.x - 100, 200), 0);
+            Says(s, "_QWIceWay", K("way", s.x - 200, 200), 0);
+            Says(s, "_QWIceSlide", K("slide", s.x - 200, 200), 0);
+            // The sled that is theirs by their place among the players comes for them; not just after they jumped off one.
+            var calls = Fork(s, M("Min", s.x + 200, 200, M("InverseLerp", s.x, 200, 0.1f, 0.12f, K("stands", s.x - 200, 200)), M("Min", s.x + 100, 400, M("InverseLerp", s.x, 400, 1.2f, 1.3f, Afloat(g, s.x - 200, 400, "_QWIceOff")), M("InverseLerp", s.x, 550, 0.8f, 0.9f, Afloat(g, s.x - 200, 550, "_QWIceLead")))), true, 0.5f, 0).yes;
+            var theirs = Add(g, new GetListItem(), calls.x - 100, 300);
+            Kept(g, "sleds", calls.x - 300, 300).ConnectToValid(theirs.list);
+            M("RoundToInt", calls.x - 250, 500, M("Repeat", calls.x - 400, 500, Sum(g, M("Max", calls.x - 700, 500, Global(g, "_QWRank", calls.x - 850, 500), 1f), 1, -1, calls.x - 550, 500), (float)Followers)).ConnectToValid(theirs.index);
+            calls.x += 200;
+            calls.last.ConnectToValid(Tell(g, "ride", theirs.item, calls.x, 0).enter);
 
             // Off the ice the belt stops, once: the slings use it too.
             var was = Ask(g, K("on", x + 200, 1300), true, 0.5f, x + 500, 1000);
@@ -753,6 +818,7 @@ namespace QuestWater.EditorTools
             foreach (string axis in new[] { "X", "Z" }) Leans(o, axis, Plain(g, 0, o.x - 200, 1200), 1000);
             Holds(o, "slide", 0, 1000);
             Holds(o, "on", 0, 1000);
+            Holds(o, "stands", 0, 1000);
             return SaveGraph("Ice carries players", g);
         }
     }

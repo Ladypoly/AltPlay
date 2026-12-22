@@ -173,7 +173,7 @@ namespace QuestWater.EditorTools
             var go = Call(g, typeof(Rigidbody), "AddForce", s.x + 300, y, null, push.result, ForceMode.VelocityChange);
             s.Next(go.enter, go.exit);
             s.x += 900;
-            Says(s, "_QWWaveSlope", M("Clamp", s.x - 100, y + 300, K("tube steep", s.x - 300, y + 300), -1f, 1f), y);
+            Holds(s, "_QWWaveSlope", M("Clamp", s.x - 100, y + 300, K("tube steep", s.x - 300, y + 300), -1f, 1f), y);
         }
 
         /// <summary>Each point holds which texel it stands for: how far along the wave's cross-section, and which cross-section.</summary>

@@ -482,6 +482,18 @@ half4 Frag(Varyings i
             half3 heaps = normalize(N + half3(r1.x + r2.x, 0.0h, r1.y + r2.y) * 0.9h);
             foamLit = half3(0.90, 0.92, 0.92) * (0.42h + 0.52h * lace + 0.2h * pattern.y) * (SUN_COLOR * 0.5h * saturate(dot(heaps, SUN_DIR) * 0.85h + 0.3h) + SKY_AMBIENT); // some light comes through from behind
         }
+#ifdef QW_WORLD
+        // The party (WorldParty.cs): the sea glows where it is stirred, in slow bands of colour.
+        UNITY_BRANCH
+        if (_QWParty > 0.0)
+        {
+            half3 hue = half3(0.12, 0.62, 0.75) + half3(0.48, 0.40, 0.25) * half3(sin(float3(0.0, 2.1, 4.2) + dot(xz, float2(0.07, 0.10)) + _QWTime * (6.2831853 * 300.0 / 3600.0)));
+            half stirred = smoothstep(0.35h, 1.0h, abs(r1.x + r2.y) + 1.6h * length(slope));
+            hue *= half(_QWParty);
+            water += hue * (0.05h + 0.42h * stirred);
+            foamLit = foamLit * (0.5h + 0.5h * hue) + hue * (0.10h + 1.5h * foamLit.y); // the lace stays to be seen
+        }
+#endif
     }
 
     // Wet sand keeps a thin film of sky.

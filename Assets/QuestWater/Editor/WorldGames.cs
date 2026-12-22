@@ -14,7 +14,7 @@ namespace QuestWater.EditorTools
     public static partial class WorldSetup
     {
         /// <summary>How far a thing's origin swims above the water, in metres; for all others 0.</summary>
-        static readonly Dictionary<string, float> Lift = new() { ["Beach ball"] = 0.12f, ["Red swim ring"] = 0.15f, ["Teal swim ring"] = 0.15f, ["Surfboard"] = 0.08f, ["Message bottle"] = 0.05f };
+        static readonly Dictionary<string, float> Lift = new() { ["Beach ball"] = 0.12f, ["Red swim ring"] = 0.15f, ["Teal swim ring"] = 0.15f, ["Surfboard"] = 0.08f, ["Surfboard short"] = 0.08f, ["Surfboard long"] = 0.08f, ["Message bottle"] = 0.05f };
 
         static Transform[] Games(Color[] sand)
         {
@@ -115,13 +115,15 @@ namespace QuestWater.EditorTools
                 rightFootPosition = new Vector3(0.36f, -0.36f, 0.16f), rightFootRotation = Quaternion.Euler(20, 0, 0),
                 leftKneeHint = new Vector3(-0.4f, 0.02f, 0.4f), rightKneeHint = new Vector3(0.4f, 0.02f, 0.4f),
             };
+            // The short one turns quickly, the long one is faster and steadier.
+            foreach (var (name, x, z, yaw, length, nimble, quick) in new[] { ("Surfboard", 3.7f, 0.1f, 172f, 1.8f, 1f, 1f), ("Surfboard short", 2.95f, 0.1f, 184f, 1.6f, 1.35f, 0.95f), ("Surfboard long", 4.85f, -0.1f, 176f, 2.35f, 0.72f, 1.3f) })
             {
-                var board = Thing(world, "Surfboard", "Surfboard", OnSand(sand, 3.7f, 0.1f) + Vector3.up * 0.075f, Quaternion.Euler(0, 172, 0), 4, 120, null);
+                var board = Thing(world, name, name.Replace(" ", ""), OnSand(sand, x, z) + Vector3.up * 0.075f, Quaternion.Euler(0, yaw, 0), 4, 120, null);
                 var flat = Shape<BoxCollider>(board, "Body", new Vector3(0, 0, -0.05f), Quaternion.identity, slippery);
-                flat.size = new Vector3(0.46f, 0.08f, 1.8f);
+                flat.size = new Vector3(0.46f, 0.08f, length);
                 foreach (float side in new[] { -1f, 1f }) Grip(board, new Vector3(0.265f * side, 0, 0.05f), Quaternion.Euler(90, 0, 0), 0.5f, 0.03f);
                 Ridden(board, astride, new Vector3(0, 0.045f, 0.45f), new Vector3(0.5f, 0.2f, 0.6f), 4.5f); // in front: alone, or as the surfer's guest
-                Surfed(board);
+                Surfed(board, nimble, quick);
             }
 
             // ---------------- ball and net
@@ -353,7 +355,7 @@ namespace QuestWater.EditorTools
             var sailing = SaysAfloat(g, 400, -1000);
             says.exit.ConnectToValid(sailing.enter);
             sailing.exit.ConnectToValid(theirs.enter);
-            var borne = Ask(g, KeptAs(g, "borne", 0, -500), false, 0.5f, 250, -450); // on the great wave, see WaveRideGraph
+            var borne = Ask(g, Borne(g, 0, -500), false, 0.5f, 250, -450); // on the great wave or on ice, see WaveRideGraph and IceRideGraph
             theirs.ifFalse.ConnectToValid(borne.enter);
             borne.ifTrue.ConnectToValid(dry.enter);
             // On the sand it can be shoved along as well, slowly, down to the water.

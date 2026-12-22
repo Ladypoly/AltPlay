@@ -69,11 +69,12 @@ namespace QuestWater.EditorTools
 
             // Four times a second it only looks whether there is a wave, or somebody on it.
             var s = new Steps(g, Often(g, "next wave ride", SurfTick, -2400, 0, slower: M("Lerp", -2500, 200, 0.25f, SurfTick, M("Max", -2600, 200, Runs(-2800, 200), Sum(g, K("loose", -2900, 400), -1, 1, -2750, 400)))), -1300);
+            s = Fork(s, K("iced", s.x - 200, 300), false, 0.5f, 0).yes; // not while it is on ice, see IceRideGraph
             var (wave, calm) = Fork(s, M("Max", s.x - 200, 300, Runs(s.x - 400, 300), K("borne", s.x - 400, 500)), true, 0.5f, 0);
             calm.x += 200;
             var (idle, sails) = Fork(calm, K("loose", calm.x - 200, 7300), true, 0.5f, 7000);
             Holds(idle, "own", 0, 7000);
-            if (board) Says(idle, "_QWWaveSlope", Plain(g, 0, idle.x - 200, 7200), 7000);
+            if (board) Holds(idle, "_QWWaveSlope", 0, 7000);
             sails.x += 900;
             RidesTheTube(g, sails, board, 9000);
             s = wave;
@@ -85,7 +86,7 @@ namespace QuestWater.EditorTools
                 // How steep the wave is under it, for the board that all see lean.
                 s.x += 2600;
                 ValueOutput Rise(float off, float y) => WaveRises(g, (x, y_) => Sum(g, K("along", x - 150, y_), 1, off, x, y_), (x, y_) => Sum(g, K("before", x - 150, y_), 1, off, x, y_), s.x - 2200, y);
-                Says(s, "_QWWaveSlope", Times(g, Less(g, Rise(0.6f, 2000), Rise(-0.6f, 7000), s.x - 400, 2000), M("InverseLerp", s.x - 400, 1700, -35f, -20f, K("before", s.x - 600, 1700)), 1 / 1.2f, s.x - 200, 2000), 0);
+                Holds(s, "_QWWaveSlope", Times(g, Less(g, Rise(0.6f, 2000), Rise(-0.6f, 7000), s.x - 400, 2000), M("InverseLerp", s.x - 400, 1700, -35f, -20f, K("before", s.x - 600, 1700)), 1 / 1.2f, s.x - 200, 2000), 0);
             }
             // Who rides it here, and not who only sees it.
             s.x += 600;

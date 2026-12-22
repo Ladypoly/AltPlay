@@ -560,8 +560,8 @@ def torus(big, small, around, sides, uv=WHITE, tint=None, first=0.0, share=1.0):
     return store(g, "tint", tint) if tint is not None else g
 
 def build_toy():
-    """Kind 0: beach ball, 1: swim ring, 2: surfboard (nose to +Y), 3: coconut, 4: can, 5: ring of rope to throw."""
-    P = start("Beach Toy", [("Kind", "Int", 0, 0, 5), ("Colour", "Vector", (0.8, 0.12, 0.08)), ("Second", "Vector", (0.95, 0.93, 0.88))])
+    """Kind 0: beach ball, 1: swim ring, 2: surfboard (nose to +Y), 3: coconut, 4: can, 5: ring of rope to throw, 6: short board with a swallow tail, 7: long board, 8: shell bowl for seven pearls."""
+    P = start("Beach Toy", [("Kind", "Int", 0, 0, 8), ("Colour", "Vector", (0.8, 0.12, 0.08)), ("Second", "Vector", (0.95, 0.93, 0.88))])
     when, solid = when_of(P["Kind"]), []
     one_, two = P["Colour"], P["Second"]
     G.part("Ball")
@@ -606,6 +606,49 @@ def build_toy():
     G.part("Ring to throw")
     binds = [torus(0.13, 0.0165, 2, 7, WHITE, one_, k / 4, 0.06) for k in range(4)]
     solid.append(when(5, torus(0.13, 0.014, 26, 7, lambda i, j: vec(0.783 + j / 7 * 0.018, i * 0.02, 0), (1, 0.95, 0.85)), *binds))
+    # Boards of other shapes. The deck is as high as that of the first, where one stands and sits.
+    clip = lambda x: maxi(x, 0.0)
+    def shaped(long, wide, rows, nose, tail, waist, end, notch, rocker, tint):
+        def at(i, j):
+            a, u = i / 14 * 2 * math.pi, j / (rows - 1)
+            fore, aft = clip(u - 0.5) * 2, clip(u * -1 + 0.5) * 2
+            out = clip(fore ** nose[0] * -1 + 1) ** nose[1] * (aft ** tail * -waist + 1) * clip(aft ** 9 * -end + 1) ** 0.5 * wide
+            thick = clip((fore + aft) ** 5 * -1 + 1) ** 0.5 * 0.042
+            split = (absolute(cos(a)) * -1 + 1) * clip(u * -5 + 1) * notch
+            return vec(cos(a) * out, (u - 0.5) * long + split, sin(a) * thick + clip(u - 0.55) ** 2 * rocker)
+        return store(grid(15, rows, at, WHITE, True, True), "tint", tint)
+    fin = lambda x, y, lean, size, tint: one(block(vec(0.012, size[0], size[1])), (x, y, -0.03 - size[1] / 2), (0.25, lean, 0.0), None, tint)
+    side, along_ = absolute(position().xyz[0]), position().xyz[1]
+    G.part("Short board")
+    band = lambda lo, hi: both(more(along_ + side * 0.9, lo), less(along_ + side * 0.9, hi))
+    chevron = pick(band(0.42, 0.56), pick(band(0.20, 0.30), one_, two, "VECTOR"), two, "VECTOR")
+    solid.append(when(6, shaped(1.86, 0.31, 23, (2.2, 0.75), 2.0, 0.42, 0.0, 0.24, 0.55, chevron),
+        *[fin(x, -0.68, 0.12 * s, (0.2, 0.11), two) for s, x in ((-1, -0.13), (1, 0.13))]))
+    G.part("Long board")
+    y_ = along_
+    ends = pick(more(y_, 0.86), pick(less(y_, -0.98), one_, two, "VECTOR"), two, "VECTOR")
+    solid.append(when(7, shaped(2.75, 0.30, 27, (4.2, 0.5), 2.6, 0.42, 0.9, 0.0, 0.42, ends),
+        *[one(block(vec(0.016, 1.62, 0.008)), (x, -0.08, 0.0395 if x == 0 else 0.037), None, None, (0.16, 0.05, 0.02) if x == 0 else two) for x in (-0.13, 0, 0.13)],
+        fin(0, -1.05, 0.0, (0.22, 0.2), (0.16, 0.05, 0.02))))
+    # A scalloped shell on a wooden foot, tilted to whoever stands before it. Where the pearls lie is told again in WorldParty.cs.
+    G.part("Pearl bowl")
+    def shell(down):
+        def at(i, j):
+            a, v = i / 60 * 2 * math.pi, j / 6
+            lobe = absolute(sin(a * 6.0))
+            r = 0.27 * v * ((lobe - 0.6) * (0.14 * v * v) + 1)
+            return vec(cos(a) * r, sin(a) * r, 0.11 * v ** 2.2 - (lobe - 0.6) * (0.022 * v * v) - down * (1 - v ** 4))
+        return at
+    rows = named("k", "FLOAT") % 7
+    outer = store(grid(61, 7, shell(0.022), WHITE, True, False), "tint", vec(0.80, 0.42, 0.34) * (0.62 + 0.09 * (rows % 2)))
+    inner = store(grid(61, 7, shell(0.0), WHITE, True, True), "tint", vec(0.98, 0.93, 0.86) * (rows / 6) + vec(0.98, 0.72, 0.66) * (rows / -6 + 1))
+    spots = [(0.0, 0.0)] + [(0.118 * math.cos(k * math.pi / 3 + math.pi / 6), 0.118 * math.sin(k * math.pi / 3 + math.pi / 6)) for k in range(6)]
+    rings = [one(torus(0.044, 0.007, 16, 6, WHITE), (x, y, 0.11 * (math.hypot(x, y) / 0.27) ** 2.2 + 0.008), (0.32 * y / 0.118, -0.32 * x / 0.118, 0.0), None, (0.95, 0.60, 0.12)) for x, y in spots]
+    foot = [lathe([(0.0, 0.115), (0.018, 0.12), (0.03, 0.105), (0.05, 0.062), (0.085, 0.045), (0.104, 0.05), (0.108, 0.0005)], 16, lambda i, j: WOOD(0.05 + i / 16 * 0.3, j * 0.05)),
+            one(torus(0.062, 0.009, 20, 6, ROPE, (1, 0.95, 0.85)), (0, 0, 0.066))]
+    tilted = G.node("GeometryNodeTransform", join(outer, inner, *rings))  # not one(): that would take the tints away
+    tilted.inputs["Translation"].default_value, tilted.inputs["Rotation"].default_value = (0, 0, 0.135), (math.radians(24), 0.0, 0.0)
+    solid.append(when(8, *foot, S(tilted.outputs[0])))
     return finish(solid)
 
 def build_game():
@@ -1339,6 +1382,9 @@ PROPS = {
     "Swim ring": ("Beach Toy", {"Kind": 1}),
     "Swim ring teal": ("Beach Toy", {"Kind": 1, "Colour": (0.02, 0.45, 0.48)}),
     "Surfboard": ("Beach Toy", {"Kind": 2, "Colour": (0.02, 0.42, 0.50)}),
+    "Surfboard short": ("Beach Toy", {"Kind": 6, "Colour": (0.92, 0.16, 0.07), "Second": (1.0, 0.78, 0.36)}),
+    "Surfboard long": ("Beach Toy", {"Kind": 7, "Colour": (0.98, 0.62, 0.05), "Second": (0.96, 0.92, 0.82)}),
+    "Pearl bowl": ("Beach Toy", {"Kind": 8}),
     "Coconut": ("Beach Toy", {"Kind": 3}),
     "Can": ("Beach Toy", {"Kind": 4}),
     "Can teal": ("Beach Toy", {"Kind": 4, "Colour": (0.02, 0.42, 0.42)}),

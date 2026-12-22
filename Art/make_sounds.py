@@ -153,6 +153,38 @@ def pearl():                                                                 # a
     for k, f in enumerate((587.33, 880.0, 1174.66, 1760.0)): put(x, hit(1.9, ((f, 0.5, 1.0), (f * 2.01, 0.25, 0.35), (f * 2.76, 0.10, 0.2)), 0.0), 0.08 + 0.10 * k, 0.5)
     return x
 
+def plink():                                                                 # a pearl lands in the bowl
+    x = np.zeros(int(1.6 * R)); put(x, hit(0.12, ((1900, 0.012, 1.0), (3300, 0.008, 0.6)), 0.15), 0.0, 0.5)
+    put(x, hit(1.5, ((523.25, 0.40, 1.0), (1046.5, 0.30, 0.55), (1570, 0.16, 0.25), (2890, 0.05, 0.2)), 0.0), 0.002, 1.0)
+    return x
+def firework():                                                              # far off over the sea: a soft thump, then it crackles
+    own = np.random.default_rng(31); sec = 3.0; x = np.zeros(int(sec * R)); t = times(1.4)
+    put(x, np.sin(2 * np.pi * np.cumsum(48 + 70 * np.exp(-t / 0.06)) / R) * np.exp(-t / 0.22) * np.minimum(t / 0.004, 1), 0.0, 1.0)
+    n = own.standard_normal(int(1.2 * R)); n = np.convolve(n, np.ones(24) / 24, "same"); put(x, n / np.abs(n).max() * np.exp(-times(1.2) / 0.16), 0.0, 0.8)
+    for k in range(110): put(x, hit(0.05, ((own.uniform(1500, 5200), 0.004, 1.0),), 0.5), 0.35 + 1.9 * own.random() ** 1.3, 0.13 * own.random() ** 1.5)
+    return x * np.minimum(1, (sec - times(sec)) / 0.4)
+def party():                                                                 # eight bars for steel pan, bass, shaker and hand drum; our own tune, and it goes round
+    own = np.random.default_rng(12); beat = 60 / 116; sec = 32 * beat; x = np.zeros(int(sec * R))
+    f = lambda n: 440 * 2 ** ((n - 69) / 12)
+    def pan(n, long): return hit(long, ((f(n), 0.32, 1.0), (f(n) * 2.003, 0.22, 0.55), (f(n) * 3.01, 0.09, 0.22), (f(n) * 4.02, 0.05, 0.10)), 0.01)
+    def low(n):
+        t = times(0.5); return (np.sin(2 * np.pi * f(n) * t) + 0.25 * np.sin(4 * np.pi * f(n) * t)) * np.exp(-t / 0.2) * np.minimum(t / 0.006, 1) * np.minimum((0.5 - t) / 0.05, 1)
+    chords = ((48, 64, 67, 72), (53, 65, 69, 72), (55, 62, 67, 71), (48, 64, 67, 72), (45, 64, 69, 72), (53, 65, 69, 72), (55, 62, 65, 71), (48, 64, 67, 72))
+    tune = ("0:79 .75:76 1.5:79 2:81 2.5:79 3:76", "0:77 .75:81 1.5:84 2.5:81 3:77", "0:79 .75:83 1.5:86 2:83 2.5:79 3:74", "0:76 .75:79 1.5:84 3:79",
+            "0:84 .75:84 1.5:81 2:84 3:88", "0:86 .75:84 1.5:81 2.5:77 3:81", "0:83 .75:79 1.5:77 2:79 2.5:83 3:86", "0:84 .75:79 1.5:76 2:72")
+    for bar in range(8):
+        root, *three = chords[bar]; at = 4 * bar * beat
+        for b in (0, 1.5, 3): put(x, low(root if b < 3 else root + 7 if root < 53 else root - 5), at + b * beat, 0.85)
+        for b in (0.5, 1.5, 2.5, 3.5):
+            for n in three: put(x, pan(n, 0.5), at + b * beat, 0.13)
+        for one in tune[bar].split():
+            b, n = one.split(":"); put(x, pan(int(n), 1.1), at + float(b) * beat, 0.55)
+        for k in range(16):
+            n = own.standard_normal(int(0.07 * R)); n = np.diff(n, prepend=0); put(x, n * np.exp(-times(0.07) / (0.022 if k % 4 == 2 else 0.010)), at + k * beat / 4, 0.055 if k % 4 == 2 else 0.03)
+        for b, tone in ((0, 190), (0.75, 260), (1.5, 260), (2, 190), (2.75, 260), (3.25, 320), (3.5, 260)):
+            t = times(0.25); put(x, np.sin(2 * np.pi * np.cumsum(tone * (1 + 0.5 * np.exp(-t / 0.012))) / R) * np.exp(-t / 0.06) * np.minimum(t / 0.002, 1), at + b * beat, 0.3)
+    return x
+
 # The ukulele: plucked strings after Karplus and Strong. One strum of a player is one beat of "Aloha 'Oe" (Liliuokalani, 1878; the
 # chorus, in G), so an even hand plays it right. Beats without a note of the tune get a soft strum of the chord.
 NOTE = {"D4": 293.66, "E4": 329.63, "F#4": 369.99, "G4": 392.0, "A4": 440.0, "B4": 493.88, "C5": 523.25, "C4": 261.63, "C#4": 277.18}
@@ -207,11 +239,12 @@ SOUNDS = {                                                                    # 
     "Cork": (lambda: cork(), -4), "Treasure": (lambda: treasure(), -3),
     "Ice": (lambda: ice(), -5), "Frost": (lambda: frost(), -4), "Shatter": (lambda: shatter(), -1),
     "Below": (lambda: below(), -6), "Pearl": (lambda: pearl(), -5),
+    "Plink": (lambda: plink(), -5), "Firework": (lambda: firework(), -3), "Party": (lambda: party(), -4),
 }
 for number, (chord, notes) in enumerate(STRUMS):
     SOUNDS[f"Uke {number:02d}"] = (lambda chord=chord, notes=notes: strum(chord, notes), -3 if notes != "." else -11)
 with open(f"{sys.argv[1]}/Ukulele.txt", "w", newline="\n") as f: f.write(" ".join(str(STRUMS.index(t)) for t in TUNE) + "\n")   # which strum each beat is
-LOOPS = {"Surf A", "Surf B", "Gulls", "Palm", "Scrape", "Sand falls", "Water pours", "Water stirs", "Rain", "Ice", "Below"}
+LOOPS = {"Surf A", "Surf B", "Gulls", "Palm", "Scrape", "Sand falls", "Water pours", "Water stirs", "Rain", "Ice", "Below", "Party"}
 for name, (make, peak) in SOUNDS.items():
     x = make(); x = x - x.mean()
     x = np.tanh(x / np.percentile(np.abs(x), 99.9) * 0.9)                    # tames single peaks

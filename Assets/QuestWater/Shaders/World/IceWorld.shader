@@ -1,11 +1,13 @@
-// Ice of the frost crystal (WorldIce.cs). Plain: the track, a ribbon that a trail lays, white and smooth in its middle with spikes along both
-// edges. HANGS: a narrow ribbon under each edge, whose lower side is let down as icicles. SOLID: meshes, the crystal and the floe.
-// a of the ribbons' colour: how far the ice has grown there, or how much of it is left.
+// Ice of the frost crystal (WorldIce.cs). Plain: the track, a ribbon, white and smooth in its middle with a soft lip along both edges. HANGS:
+// one under each edge, whose lower side is let down as icicles. SOLID: meshes, the crystal and the floe.
+// The ribbons run through the places in _Ring, on the same bows on which one rides (WorldIceRide.cs), and lean as it says there.
+// a of their colour: how far the ice has grown there, or how much of it is left.
 Shader "QuestWater/World/Ice"
 {
     Properties
     {
         [NoScaleOffset] _IceTex("Frost (x), clouds (y), glitter (z)", 2D) = "gray" {}
+        [NoScaleOffset] _Ring("Places of the track: where and when (0), lean, metres along, kind (1)", 2D) = "black" {}
         [Toggle(HANGS)] _Hangs("Icicles", Float) = 0
         [Toggle(SOLID)] _Solid("A mesh", Float) = 0
     }
@@ -27,44 +29,113 @@ Shader "QuestWater/World/Ice"
             #include "../QuestLook.hlsl"
             TEXTURE2D(_IceTex); SAMPLER(sampler_IceTex);
             float _QWPrizeLeft; // seconds, 0: there is none
+            Texture2D<float4> _Ring;
             CBUFFER_START(UnityPerMaterial)
             half _Hangs, _Solid;
             CBUFFER_END
             struct Attributes
             {
-                float3 pos : POSITION; half4 color : COLOR; float2 uv : TEXCOORD0;
+                float3 pos : POSITION; float2 uv : TEXCOORD0;
                 #ifdef SOLID
-                float3 n : NORMAL;
+                float3 n : NORMAL; half4 color : COLOR;
                 #endif
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
             struct Varyings
             {
                 float4 cs : SV_POSITION; float3 ws : TEXCOORD0; float2 uv : TEXCOORD1; half4 color : TEXCOORD2; half4 haze : TEXCOORD3; float3 toEye : TEXCOORD4; half3 tint : TEXCOORD5;
-                #ifdef SOLID
+                #ifndef HANGS
                 half3 n : TEXCOORD6;
                 #endif
                 UNITY_VERTEX_OUTPUT_STEREO
             };
             #define ICICLE 1.15 // metres, the longest
+            #define RING 256    // these four as in WorldIce.cs
+            #define LASTS 25.0
+            #define HALFWIDE 1.15
+            #define LONGEST 9.0 // metres from the last place to the ribbon itself; farther, it has gone elsewhere
+
+            #ifndef SOLID
+            struct Spot { float3 p; float3 more; float when; }; // more: lean, metres along, kind
+            Spot At(int k) { k &= RING - 1; float4 a = _Ring.Load(int3(k, 0, 0)), b = _Ring.Load(int3(k, 1, 0)); Spot s; s.p = a.xyz; s.when = a.w; s.more = b.xyz; return s; }
+            Spot Between(Spot a, Spot b, float t) { a.p = lerp(a.p, b.p, t); a.more = lerp(a.more, b.more, t); a.when = lerp(a.when, b.when, t); return a; }
+
+            // v: which place, how far on, side. False where there is no ice.
+            bool Track(float3 v, float drop, out float3 ws, out float3 n, out float along, out half grown)
+            {
+                ws = n = 0; along = 0; grown = 0;
+                float now = _Time.y;
+                int k = (int)round(v.x);
+                Spot here = At(k);
+                if (here.when <= 0.0 || here.when > now + 0.5 || now - here.when > LASTS + 1.0) return false;
+                Spot from = here, to = here;
+                if (here.more.z != 1.0)
+                {
+                    from = At(k - 1);
+                    if (from.when > here.when || from.when <= 0.0) return false; // already written over
+                    from = Between(from, here, 0.5);
+                }
+                if (here.more.z != 2.0)
+                {
+                    to = At(k + 1);
+                    if (to.when >= here.when) to = Between(here, to, 0.5);
+                    else
+                    {
+                        // The newest: on to where the ribbon itself is.
+                        to.p = float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23);
+                        float far = distance(to.p, here.p);
+                        if (far > LONGEST) to = here;
+                        else { to.when = now; to.more = float3(-asin(clamp(UNITY_MATRIX_M._m10, -1.0, 1.0)), here.more.y + far, 0); }
+                    }
+                }
+                Spot at = Between(Between(from, here, v.y), Between(here, to, v.y), v.y);
+                float3 ahead = lerp(here.p - from.p, to.p - here.p, v.y) + 0.001 * (to.p - from.p);
+                ahead /= max(length(ahead), 1e-6);
+                float3 right = float3(ahead.z, 0, -ahead.x);
+                right /= max(length(right), 1e-6);
+                float3 up = cross(ahead, right);
+                float s, c;
+                sincos(at.more.x, s, c);
+                n = up * c + right * s;
+                right = right * c - up * s;
+                float old = (now - at.when) / LASTS;
+                grown = half(min(0.4 + 0.6 * saturate(old / 0.014), saturate((1.0 - old) / 0.15)));
+                #ifdef HANGS
+                ws = at.p + right * v.z * 0.86 * grown; // just inside the lip
+                ws.y -= 0.01 + ICICLE * drop;
+                #else
+                ws = at.p + right * v.z * HALFWIDE;
+                #endif
+                along = at.more.y;
+                return true;
+            }
+            #endif
 
             Varyings Vert(Attributes v)
             {
                 Varyings o = (Varyings)0;
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
-                float3 ws = TransformObjectToWorld(v.pos);
-                #ifdef HANGS
-                ws.y -= ICICLE * step(0.5, v.uv.y);
-                #endif
                 #ifdef SOLID
+                float3 ws = TransformObjectToWorld(v.pos);
                 o.n = half3(TransformObjectToWorldNormal(v.n));
                 o.ws = v.pos * 1.7; // the pattern moves with it
-                #else
-                o.ws = ws;
-                #endif
                 o.uv = v.uv;
                 o.color = v.color;
+                #else
+                float3 ws, n;
+                float along;
+                half grown;
+                if (!Track(v.pos, v.uv.y, ws, n, along, grown)) { o.cs = float4(2, 2, 2, 1); return o; }
+                o.ws = ws;
+                o.uv = float2(along, v.uv.y);
+                #ifndef HANGS
+                o.n = half3(n);
+                #else
+                o.uv.x += v.pos.z > 0.0 ? 57.0 : 0.0; // not the same on both sides
+                #endif
+                o.color = half4(1, 1, 1, grown);
+                #endif
                 float3 fromEye = ws - GetCameraPositionWS();
                 o.haze = HazeOver(fromEye);
                 o.tint = UnderTint(fromEye);
@@ -128,14 +199,12 @@ Shader "QuestWater/World/Ice"
                 half edge = smoothstep(reach - 0.42h, reach - 0.12h, off);
                 half white = saturate(0.30h + 0.45h * (a.y - 0.35h) + 0.6h * edge + 0.3h * a.x + 0.55h * (b.x + b.y - 0.75h));
                 col = lerp(clear, snow, white);
-                // Which way the ribbon looks: its front face says little, for it climbs and turns.
-                float3 flat = cross(ddx(i.toEye), ddy(i.toEye));
-                flat *= (flat.y < 0.0 ? -1.0 : 1.0) / max(length(flat), 1e-9);
+                float3 flat = normalize(i.n);
                 half3 N = normalize(half3(flat) + half3((a.y - 0.5h) * 0.3h, 0.0h, (b.y - 0.5h) * 0.3h));
                 glint = a.z;
                 if (dot(flat, i.toEye) > 0.0)
                 {
-                    col *= SUN_COLOR * saturate(dot(N, SUN_DIR)) + SKY_AMBIENT;
+                    col *= SUN_COLOR * min(saturate(dot(N, SUN_DIR)), 0.78h) + SKY_AMBIENT; // else a slope towards the sun is nothing but white
                     half inv = 1.0h - saturate(dot(N, V));
                     col += SkyColor(reflect(-V, N)) * (0.03h + 0.35h * inv * inv * inv * inv) * (1.0h - 0.6h * white);
                     col += SUN_COLOR * 0.35h * pow(saturate(dot(normalize(V + SUN_DIR), N)), 90.0h);

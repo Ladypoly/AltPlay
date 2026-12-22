@@ -175,12 +175,13 @@ namespace QuestWater.EditorTools
             // ---- pearls: a click on one counts as well, for those without hands in there
             var pearls = new GameObject("Pearls");
             var kept = Vars(pearls);
-            foreach (string name in new[] { "target", "now", "mask", "clam", "weight", "key" }) kept.Set(name, 0f);
+            foreach (string name in new[] { "target", "now", "mask", "clam", "weight" }) kept.Set(name, 0f);
             kept.Set("heard", false);
             kept.Set("spots", spots);
             kept.Set("bell", Sound(Place("Bell", Vector3.zero, pearls.transform), "Pearl", 1f, 0, 0, false, false));
             kept.Set("all", Sound(Place("All", Vector3.zero, pearls.transform), "Treasure", 1f, 0, 0, false, false));
-            Run(pearls, ShareGraph("Pearls"));
+            KnowsTheBowl(kept);
+            Run(pearls, ShareGraph("Bowl"));
             Run(pearls, PearlGraph());
             for (int i = 0; i < presses.Count; i++)
             {
@@ -202,12 +203,12 @@ namespace QuestWater.EditorTools
             root.gameObject.SetActive(false);
             var above = new AotList();
             var near = new AotList();
-            var airOnly = new HashSet<string> { "Rain", "Gulls that circle", "Flames", "Balls of water", "Jets of water", "Spray of the parted sea", "Drops before the eyes" };
+            var airOnly = new HashSet<string> { "Rain", "Gulls that circle", "Flames", "Balls of water", "Jets of water", "Spray of the parted sea", "Drops before the eyes", AtBowl };
             bool Airs(Renderer r) => airOnly.Contains(r.transform.root.name) || r.name.EndsWith(" spray");
             foreach (var o in ground.scene.GetRootGameObjects().Where(o => o != root.gameObject))
                 foreach (var r in o.GetComponentsInChildren<Renderer>(true))
                 {
-                    if (r.name is "Far sea" or "Splashes") continue;
+                    if (r.name is "Far sea" or "Splashes" or "Pearls on the wrist") continue;
                     bool loose = r.GetComponentInParent<Rigidbody>(true);
                     if (Airs(r) || !loose && r.gameObject.activeInHierarchy && r.bounds.min.y > 0.3f) above.Add(r);
                     else near.Add(r);
@@ -612,70 +613,6 @@ namespace QuestWater.EditorTools
             var s = new Steps(g, Add(g, new OnClick(), -600, 0).trigger, -300);
             Says(s, "_QWPearlAsk", Sum(g, KeptAs(g, "clam", -700, 300), 1, 1, -500, 300), 0);
             return SaveGraph("Pearl", g);
-        }
-
-        /// <summary>
-        /// One number is shared: 128 for each hunt, and a bit for each pearl taken since. While a map is out, or the crystal is, they already count
-        /// for the next hunt. One clam is looked at in each frame, and only at the reef.
-        /// </summary>
-        static ScriptGraphAsset PearlGraph()
-        {
-            var g = new FlowGraph { title = "Pearls", summary = "Which pearls are taken, and by whose hand the next one is." };
-            ValueOutput K(string name, float x, float y) => KeptAs(g, name, x, y);
-            ValueOutput M(string name, float x, float y, params object[] with) => Do(g, typeof(Mathf), name, x, y, with);
-
-            var start = new Steps(g, Add(g, new Start(), -1500, -1500).trigger, -1200);
-            Says(start, "_QWPearlAt", Plain(g, -100, start.x - 200, -1300), -1500);
-            Says(start, "_QWPearlAsk", Plain(g, 0, start.x - 200, -1300), -1500);
-
-            // ---- once in a while: what holds now
-            var a = new Steps(g, Often(g, "next look", 0.5f, -1800, 0), -900);
-            Holds(a, "key", Times(g, Plus(g, Global(g, "_QWHuntNo", a.x - 700, 300), M("InverseLerp", a.x - 500, 450, 0.5f, 0.6f, Global(g, "_QWHunt", a.x - 700, 450)), a.x - 350, 300), null, 128, a.x - 200, 300), 0);
-            a.x += 700;
-            var had = Less(g, K("target", a.x - 700, 300), K("key", a.x - 700, 450), a.x - 500, 300);
-            var fits = M("Min", a.x - 250, 500, M("InverseLerp", a.x - 400, 500, -0.6f, -0.5f, had), M("InverseLerp", a.x - 400, 700, 127.6f, 127.5f, had));
-            Holds(a, "mask", M("Round", a.x - 50, 300, Times(g, had, fits, 1, a.x - 150, 300)), 0);
-            Says(a, "_QWPearlMask", K("mask", a.x - 300, 300), 0);
-            Says(a, "_QWPearls", M("InverseLerp", a.x - 150, 300, 126.5f, 126.6f, K("mask", a.x - 400, 300)), 0);
-
-            // ---- at the reef
-            const float y = 2500;
-            var (there, _) = Fork(new Steps(g, Add(g, new Update(), -1500, y).trigger, -1200), Global(g, "_QWReef", -1200, y + 300), true, 0.01f, y);
-            Holds(there, "clam", M("Repeat", there.x - 150, y + 300, Sum(g, K("clam", there.x - 500, y + 300), 1, 1, there.x - 300, y + 300), (float)PearlCount), y);
-            Holds(there, "weight", M("Round", there.x - 50, y + 300, M("Pow", there.x - 200, y + 300, 2f, M("Floor", there.x - 350, y + 300, K("clam", there.x - 600, y + 300)))), y);
-            there.x += 700;
-            var bit = M("Repeat", there.x - 150, y + 300, M("Floor", there.x - 300, y + 300, Times(g, K("mask", there.x - 800, y + 300), M("Pow", there.x - 650, y + 500, K("weight", there.x - 800, y + 500), -1f), 1, there.x - 450, y + 300)), 2f);
-            var (free, _) = Fork(there, bit, false, 0.5f, y);
-            var item = Add(g, new GetListItem(), free.x, y + 300);
-            Kept(g, "spots", free.x - 300, y + 300).ConnectToValid(item.list);
-            M("FloorToInt", free.x - 200, y + 500, K("clam", free.x - 400, y + 500)).ConnectToValid(item.index);
-            ValueOutput Reach(int hand)
-            {
-                var at = Triple(g, free.x, y);
-                foreach (var (axis, k) in new[] { ("X", 0), ("Y", 1), ("Z", 2) }) Global(g, $"_QWHand{hand}{axis}", free.x - 300, y + 900 + 150 * k).ConnectToValid(at.inputParameters[k]);
-                free.Next(at.enter, at.exit);
-                free.x += 200;
-                return Do(g, typeof(Vector3), "Distance", free.x + 200, y + 400 + 200 * hand, at.result, item.item);
-            }
-            var nearest = M("Min", free.x + 900, y + 400, Reach(0), Reach(1));
-            free.x += 1000;
-            var asked = M("Abs", free.x - 200, y + 700, Less(g, Global(g, "_QWPearlAsk", free.x - 600, y + 700), Sum(g, K("clam", free.x - 700, y + 850), 1, 1, free.x - 500, y + 850), free.x - 350, y + 700));
-            var (takes, _) = Fork(free, M("Min", free.x - 50, y + 400, nearest, asked), false, 0.27f, y);
-            Says(takes, "_QWPearlAsk", Plain(g, 0, takes.x - 200, y + 200), y);
-            Holds(takes, "mask", Plus(g, K("mask", takes.x - 400, y + 300), K("weight", takes.x - 400, y + 450), takes.x - 200, y + 300), y);
-            Holds(takes, "target", Plus(g, K("key", takes.x - 400, y + 300), K("mask", takes.x - 400, y + 450), takes.x - 200, y + 300), y);
-            var share = Tell(g, "share", null, takes.x, y);
-            takes.Next(share.enter, share.exit);
-            Says(takes, "_QWPearlMask", K("mask", takes.x - 300, y + 300), y);
-            foreach (string axis in new[] { "x", "y", "z" }) Says(takes, "_QWPearl" + axis.ToUpper(), Along(g, item.item, axis, takes.x - 200, y + 300), y);
-            Says(takes, "_QWPearlAt", Clock(g, takes.x - 200, y + 300), y);
-            var (last, one) = Fork(takes, K("mask", takes.x, y + 300), true, 126.5f, y);
-            foreach (var (way, sound) in new[] { (last, "all"), (one, "bell") })
-            {
-                var play = Call(g, typeof(AudioSource), "Play", way.x, sound == "all" ? y : y + 700, Kept(g, sound, way.x - 200, y + 900));
-                way.Next(play.enter, play.exit);
-            }
-            return SaveGraph("Pearls", g);
         }
     }
 }

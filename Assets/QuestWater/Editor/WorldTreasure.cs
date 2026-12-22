@@ -63,6 +63,9 @@ namespace QuestWater.EditorTools
             Grip(bottle, new Vector3(0, 0.02f, 0), Quaternion.identity, 0.3f, 0.045f);
             Set(bottle.GetComponent<BSSyncedObject>(), "resetAfterSeconds", p => p.floatValue = 0);
             Draw(bottle, "Glint", Put(Glint(), $"{Folder}/Meshes/Glint.asset"), bits);
+            var beam = Quads(new[] { 3f }, 1);
+            beam.bounds = new Bounds(Vector3.zero, Vector3.one * 26);
+            Draw(bottle, "Beam", Put(beam, $"{Folder}/Meshes/Bottle beam.asset"), bits); // the one that follows a party is easy to see
             var paper = MaterialAt("Treasure map", "QuestWater/World/Map");
             paper.mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(Props + "/Map.png");
             EditorUtility.SetDirty(paper);
@@ -84,7 +87,7 @@ namespace QuestWater.EditorTools
             var prizes = new AotList();
             var ice = new GameObject("All ice").transform;
             for (int i = 0; i < Crystals; i++) prizes.Add(Crystal(i, root, wood, ice, Burst()));
-            IceCarries();
+            IceCarries(ice);
             kept.Set("prizes", prizes);
             kept.Set("bottle", bottle.gameObject);
             Run(root, ShareGraph("Hunt"));
@@ -305,7 +308,7 @@ namespace QuestWater.EditorTools
             var n = new Steps(g, parts.multiOutputs[2], s.x + 300);
             const float next = 6000;
             Must(n, K("up", n.x, next + 300), true, 0.999f, next);
-            Must(n, Global(g, "_QWRank", n.x, next + 300), false, 1.5f, next);
+            Must(n, Do(g, typeof(Mathf), "Abs", n.x + 150, next + 300, Sum(g, Global(g, "_QWRank", n.x - 150, next + 300), 1, -1, n.x, next + 300)), false, 0.5f, next); // nor before the place is known
             Must(n, K("stage", n.x, next + 300), true, 1.5f, next); // not while it goes down
             Must(n, K("left", n.x, next + 300), false, 0.001f, next);
             Share(n, Do(g, typeof(Mathf), "Repeat", n.x - 100, next + 300, Times(g, Sum(g, K("number", n.x - 700, next + 300), 1, 1, n.x - 500, next + 300), null, 10, n.x - 300, next + 300), 1200f), next);

@@ -36,8 +36,10 @@ Shader "QuestWater/World/Wake"
                 float out_ = max(abs(p.x), abs(p.z));
                 float4 near = SAMPLE_TEXTURE2D_LOD(_QWSurf, sampler_LinearClamp, p.xz / 72.0 + 0.5, 0);
                 half there = 1.0h;
+                float was = p.y;
                 if (out_ < 35.5) { p.y = near.x; there = half(smoothstep(0.02, 0.12, near.y)); }
                 else { SwellNow(); p.y = SEA_LEVEL + SeaAt(p.xz).height * FarKeep(p.xz); }
+                there *= half(smoothstep(1.0, 0.3, was - p.y)); // none where it flew
                 o.xz = p.xz;
                 o.at = half2(v.uv.y, v.color.a * there);
                 p.y += 0.015;

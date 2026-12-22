@@ -478,6 +478,7 @@ namespace QuestWater.EditorTools
             Treasure();
             Pushes();
             Tsunami(GameObject.Find("Sea board").transform); // it takes along all that is loose
+            Party();
             Reef(); // last: under water, all that is there by now is not drawn
         }
 

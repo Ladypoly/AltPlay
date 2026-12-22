@@ -146,7 +146,8 @@ void SwellNow()
                         to.SetVertexBufferData(bytes, 0, 0, bytes.Length, i);
                     }
                 to.indexFormat = from.indexFormat;
-                to.triangles = from.triangles;
+                to.subMeshCount = from.subMeshCount;
+                for (int i = 0; i < from.subMeshCount; i++) to.SetTriangles(from.GetTriangles(i), i, false);
                 to.bounds = from.bounds;
             }
             else EditorUtility.CopySerialized(made, saved);

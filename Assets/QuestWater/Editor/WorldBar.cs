@@ -80,6 +80,8 @@ namespace QuestWater.EditorTools
             for (int i = 0; i < posts; i++)
                 Block(bar, "Post", Quaternion.Euler(0, 360f * (i + 0.5f) / posts, 0) * new Vector3(0, 1.2f, radius), new Vector3(0.26f, 2.6f, 0.26f));
 
+            PearlBowl(bar, top, radius + 0.02f);
+
             // Drinks to take along. They come back by themselves, like the tools.
             var drink = Prop("Drinks", "Cocktail.png", Color.white);
             int number = 0;

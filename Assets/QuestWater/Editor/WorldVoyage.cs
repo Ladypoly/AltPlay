@@ -704,7 +704,7 @@ namespace QuestWater.EditorTools
         const float SharkCircle = 8, SharkSpin = 1.2f, SharkRound = 7, SharkCircles = 8, SharkTurnsIn = 0.45f, SharkDarts = 14, SharkJaws = 1.5f;
         const float SharkHolds = -0.15f; // how high it swims with a player in its jaws: they show above the water
         const float SharkEvery = 5, SharkOdds = 0.13f; // about every second who wades all the way meets it
-        const int SharkSeats = 4; // on the board and the rings: it takes players off them
+        const int SharkSeats = 8; // on the board and the rings: it takes players off them
         const float SharkLikesIdlers = 0.45f; // the same for who sits or stands still on the board or a ring behind the surf
         const float OnLand = 1.3f; // eyes higher than this: no longer deep enough in the water for a shark
         static readonly Vector2 ShoreReach = new(26, 19); // from the island's middle to where the water is a metre deep

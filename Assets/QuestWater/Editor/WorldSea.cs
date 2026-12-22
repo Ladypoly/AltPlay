@@ -247,7 +247,9 @@ namespace QuestWater.EditorTools
             else
             {
                 ValueOutput Wish(float y) => Do(g, typeof(Mathf), "Clamp", -1200, y, Sum(g, Global(g, "_QWAuto" + name, -1500, y), 1, start, -1350, y), 0f, (float)steps);
-                Do(g, typeof(Mathf), "Lerp", -700, 260, KeptAs(g, "target", -900, 260), Wish(600), Global(g, "_QWAuto", -900, 500)).ConnectToValid(glide.inputParameters[1]);
+                var goal = Do(g, typeof(Mathf), "Lerp", -700, 260, KeptAs(g, "target", -900, 260), Wish(600), Global(g, "_QWAuto", -900, 500));
+                if (name == "Waves") goal = Do(g, typeof(Mathf), "Max", -550, 260, goal, Times(g, Global(g, "_QWPartyOn", -900, 650), null, PartyWaves, -700, 650)); // see WorldParty.cs
+                goal.ConnectToValid(glide.inputParameters[1]);
                 // The bead nearest to it, to go on from when the automatic ends.
                 var now_ = Wish(1000);
                 if (name == "Weather") now_ = Do(g, typeof(Mathf), "Lerp", -1000, 1000, now_, 4f, Do(g, typeof(Mathf), "Round", -1200, 1200, Global(g, "_QWNight", -1400, 1200)));
@@ -441,6 +443,7 @@ namespace QuestWater.EditorTools
             var goes = Do(g, typeof(Mathf), "Lerp", 500, 1600, -1f, Sum(g, Day(1600), -0.5f, 2.5f, 200, 1600), Do(g, typeof(Mathf), "Repeat", 300, 1750, Day(1750), 2f));
             Out("_QWAutoWeather", Sum(g, Times(g, goes, Do(g, typeof(Mathf), "InverseLerp", 400, 1400, 0f, 0.45f, Sun(1400)), 1, 700, 1500), 1, 1, 850, 1500));
             var dark = Times(g, Do(g, typeof(Mathf), "InverseLerp", 400, 2000, -0.2f, -0.6f, Sun(2000)), KeptAs(g, "target", 400, 2200), 1, 600, 2000);
+            dark = Do(g, typeof(Mathf), "Max", 750, 2000, dark, Global(g, "_QWPartyOn", 600, 2300));
             Out("_QWNight", Do(g, typeof(Mathf), "MoveTowards", 900, 2000, Global(g, "_QWNight", 700, 2150), dark, 0.025f));
 
             CustomEvent Told(string what, float y) { var told = Add(g, new CustomEvent(), -900, y); told.name.SetDefaultValue(what); return told; }
@@ -468,11 +471,12 @@ namespace QuestWater.EditorTools
 
         /// <summary>
         /// Gives "target" to everyone in the space and takes theirs. Until something is heard it also asks every few seconds
-        /// what the space already holds, for players who come later.
+        /// what the space already holds, for players who come later. It goes as whole thousandths: a point in it would be read as a comma, and the
+        /// comma as nothing, where devices speak different languages.
         /// </summary>
         static ScriptGraphAsset ShareGraph(string name)
         {
-            string key = "sea" + name;
+            string key = "set" + name;
             var g = new FlowGraph { title = "Share: " + name, summary = "Keeps one row of the sea board the same for every player." };
             SetVariable Heard(float x, float y) => Keep(g, "heard", Add(g, new Literal(typeof(bool), true), x, y + 120).output, x, y);
 
@@ -480,8 +484,8 @@ namespace QuestWater.EditorTools
             asked.name.SetDefaultValue("share");
             var own = Heard(-340, -700);
             asked.trigger.ConnectToValid(own.assign);
-            var text = Add(g, new InvokeMember(new Member(typeof(float), "ToString", System.Type.EmptyTypes)), 0, -700);
-            Kept(g, "target", -240, -480).ConnectToValid(text.target);
+            var text = Add(g, new InvokeMember(new Member(typeof(int), "ToString", System.Type.EmptyTypes)), 0, -700);
+            Do(g, typeof(Mathf), "RoundToInt", -100, -480, Times(g, KeptAs(g, "target", -500, -480), null, 1000, -240, -480)).ConnectToValid(text.target);
             own.assigned.ConnectToValid(text.enter);
             var share = Add(g, new SetSpaceStateProp(), 300, -700);
             share.key.SetDefaultValue(key);
@@ -501,7 +505,7 @@ namespace QuestWater.EditorTools
                 var number = Add(g, new InvokeMember(new Member(typeof(float), "Parse", new[] { typeof(string) })), 420, y);
                 value.ConnectToValid(number.inputParameters[0]);
                 only.ifTrue.ConnectToValid(number.enter);
-                var keep = Keep(g, "target", number.result, 660, y);
+                var keep = Keep(g, "target", Times(g, number.result, null, 0.001f, 560, y + 150), 660, y);
                 number.exit.ConnectToValid(keep.assign);
                 keep.assigned.ConnectToValid(Heard(900, y).assign);
             }

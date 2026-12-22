@@ -4,6 +4,7 @@
 #define QUEST_WATER_WEATHER
 float _QWFlash; // lightning, 0 to 1
 float _QWStorm, _QWDark; // how much there is of a storm, and of the night on the board
+float _QWParty; // how much of a party there is, see WorldParty.cs
 float _QWNight, _QWAuto; // when the day runs by itself, night falls over any weather
 #define STORM _QWStorm
 #define NIGHT max(_QWDark, _QWNight)

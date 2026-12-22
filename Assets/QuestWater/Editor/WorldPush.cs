@@ -29,7 +29,7 @@ namespace QuestWater.EditorTools
         // High waves and a high tide run up the beach faster. Seconds the wave comes later, for the first and second power of the way from
         // z = -18 to -4: always, for each e-fold of the height, for each metre of tide. Fitted to the solver at twelve settings.
         static readonly float[] LateOne = { 0.032f, -0.789f, -6.363f }, LateTwo = { 0.379f, -0.636f, 4.591f };
-        const float WaveHigh = 0.15f; // metres above and below the calm sea, with the waves as they were made
+        const float WaveHigh = 0.172f; // metres above and below the calm sea, with the waves as they were made
 
         // The push: metres a second at its strongest, at the usual height of the waves.
         const float PushFast = 2f, BeltHigh = 0.1f, BeltOver = 0.02f;
@@ -84,12 +84,13 @@ namespace QuestWater.EditorTools
                 foreach (string name in new[] { "rises", "level", "level at" }) kept.Set(name, 0f);
                 kept.Set("loose", 1f); // 0: someone surfs on it, and the water no longer carries it along
                 // What can be ridden goes out on the open sea, see SwellGraph.
-                foreach (string name in new[] { "_QWSwellOpen", "_QWSwellUnder", "_QWSwellSlope", "next swell" }) kept.Set(name, 0f);
-                foreach (string name in new[] { "borne", "own", "own surge" }) kept.Set(name, 0f);
+                foreach (string name in new[] { "_QWSwellOpen", "_QWSwellUnder", "_QWSwellSlope", "_QWWaveSlope", "next swell" }) kept.Set(name, 0f);
+                foreach (string name in new[] { "borne", "iced", "own", "own surge" }) kept.Set(name, 0f);
                 if (loose.GetComponentInChildren<BS.BSSeat>())
                 {
-                    Run(loose.gameObject, SwellGraph(loose.name == "Surfboard"));
-                    RidesTheWave(loose.gameObject, loose.name == "Surfboard");
+                    Run(loose.gameObject, SwellGraph(loose.name.StartsWith("Surfboard")));
+                    RidesTheWave(loose.gameObject, loose.name.StartsWith("Surfboard"));
+                    RidesTheIce(loose.gameObject, loose.name.StartsWith("Surfboard"));
                 }
                 kept.Set("rights", Lift.ContainsKey(loose.name) && loose.name != "Beach ball" ? 0.5f : 0f);
             }
@@ -210,6 +211,17 @@ namespace QuestWater.EditorTools
         /// <summary>-1 to 1: where in its turn the wave is at this z. 1 is its crest, where the water also runs fastest up the beach.</summary>
         static ValueOutput Wave(FlowGraph g, ValueOutput z, float x, float y) => Do(g, typeof(Mathf), "Cos", x + 1050, y, Times(g, Turn(g, z, x, y), null, 2 * Mathf.PI, x + 950, y));
 
+        /// <summary>
+        /// The same for how high the water stands: its front comes up steeply within a quarter of the turn, a little ahead of the crest above, and
+        /// its back runs out over the rest. Measured in the solver.
+        /// </summary>
+        static ValueOutput Rolls(FlowGraph g, ValueOutput z, float x, float y)
+        {
+            var part = Do(g, typeof(Mathf), "Repeat", x + 950, y, Sum(g, Turn(g, z, x, y), 1, 0.37f, x + 850, y), 1f);
+            var way = Plus(g, Do(g, typeof(Mathf), "Min", x + 1100, y, Times(g, part, null, 1 / 0.23f, x + 1050, y), 1f), Do(g, typeof(Mathf), "Max", x + 1100, y + 100, Sum(g, part, 1 / 0.77f, -0.23f / 0.77f, x + 1050, y + 100), 0f), x + 1150, y);
+            return Do(g, typeof(Mathf), "Cos", x + 1200, y, Sum(g, way, Mathf.PI, Mathf.PI, x + 1180, y));
+        }
+
         /// <summary>The same in turns, a whole number at the crest.</summary>
         static ValueOutput Turn(FlowGraph g, ValueOutput z, float x, float y)
         {
@@ -234,7 +246,7 @@ namespace QuestWater.EditorTools
 
         /// <summary>Level of the water above the world's zero, at a place whose wave is known. Towards dry land the wave runs out.</summary>
         static ValueOutput Level(FlowGraph g, ValueOutput wave, ValueOutput z, float x, float y) => Plus(g,
-            Times(g, Times(g, Times(g, wave, Do(g, typeof(Mathf), "InverseLerp", x, y, 1f, -8f, z), 1, x + 200, y), High(g, x, y + 200), 1, x + 700, y), null, WaveHigh, x + 800, y),
+            Times(g, Times(g, Times(g, wave, Do(g, typeof(Mathf), "InverseLerp", x, y, 1f, -8f, z), 1, x + 200, y), Do(g, typeof(Mathf), "Sqrt", x + 150, y + 200, High(g, x, y + 200)), 1, x + 700, y), null, WaveHigh, x + 800, y),
             Times(g, Global(g, "_QWSetTide", x, y + 400), null, 0.1f, x + 200, y + 400), x + 900, y);
 
         /// <summary>How fast the water runs up the beach, m/s: faster the shallower it is.</summary>
@@ -428,7 +440,7 @@ namespace QuestWater.EditorTools
             var rests = Keep(g, "rest", Do(g, typeof(Mathf), "Lerp", 600, 100, SurfTick, Do(g, typeof(UnityEngine.Random), "Range", 500, 100, 0.24f, 0.34f), KeptAs(g, "loose", 450, 250)), 700, 0);
             still.ifTrue.ConnectToValid(rests.assign);
             var low = Ask(g, Less(g, Place("y", -650, 950), Times(g, KeptAs(g, "own surge", -650, 1150), KeptAs(g, "own", -650, 1250), 1, -450, 1150), -250, 950), false, 2f, 0, 600); // on the high water behind the great wave as well
-            var borne = Ask(g, KeptAs(g, "borne", -250, 1100), false, 0.5f, -150, 700); // on the great wave, see WaveRideGraph
+            var borne = Ask(g, Borne(g, -350, 1100), false, 0.5f, -150, 700); // on the great wave or on ice, see WaveRideGraph and IceRideGraph
             still.ifFalse.ConnectToValid(borne.enter);
             borne.ifTrue.ConnectToValid(low.enter);
             var s = new Steps(g, low.ifTrue, 600);
@@ -437,7 +449,7 @@ namespace QuestWater.EditorTools
             heavy.assigned.ConnectToValid(rests.assign);
             var wave = Wave(g, Place("z", 0, 1000), 300, 1000);
             // How far it is under water. The ground holds it up by itself, so nothing has to be known about that.
-            var level = Do(g, typeof(Mathf), "Lerp", 2400, 1000, Level(g, wave, Place("z", 1300, 1200), 1500, 1000), KeptAs(g, "_QWSwellUnder", 2100, 1700), KeptAs(g, "_QWSwellOpen", 2100, 1800));
+            var level = Do(g, typeof(Mathf), "Lerp", 2400, 1000, Level(g, Rolls(g, Place("z", 0, 2600), 300, 2600), Place("z", 1300, 1200), 1500, 1000), KeptAs(g, "_QWSwellUnder", 2100, 1700), KeptAs(g, "_QWSwellOpen", 2100, 1800));
             level = Plus(g, level, Do(g, typeof(Mathf), "Lerp", 2450, 1900, Global(g, "_QWSurge", 2300, 1900), KeptAs(g, "own surge", 2300, 2000), KeptAs(g, "own", 2300, 2100)), 2550, 1100); // the great wave's
             // How fast the water rises under it: who rides up the face of a wave goes up with it, not through it.
             var over = Add(g, new ScalarDivide(), 2700, 1300);
@@ -462,8 +474,9 @@ namespace QuestWater.EditorTools
             var push = Triple(g, s.x + 200, 600);
             Times(g, Towards(null, "x", 0.12f, 1000), KeptAs(g, "loose", s.x - 50, 1150), 1, s.x + 80, 1000).ConnectToValid(push.inputParameters[0]);
             // Its middle stays a little under the surface.
+            // The deeper a rider plunges, the harder it comes up again.
             // Under a rider it is pulled down no harder than it would fall: over the top of a wave a fast one takes off.
-            Do(g, typeof(Mathf), "Max", s.x + 100, 1400, Towards(Plus(g, Do(g, typeof(Mathf), "Clamp", s.x - 300, 1400, Sum(g, KeptAs(g, "under", s.x - 600, 1400), 4, -0.12f, s.x - 450, 1400), -1.5f, 1.5f),
+            Do(g, typeof(Mathf), "Max", s.x + 100, 1400, Towards(Plus(g, Do(g, typeof(Mathf), "Clamp", s.x - 300, 1400, Sum(g, KeptAs(g, "under", s.x - 600, 1400), 4, -0.12f, s.x - 450, 1400), -1.5f, Sum(g, KeptAs(g, "loose", s.x - 600, 1300), -4, 5.5f, s.x - 450, 1300)),
                 Times(g, KeptAs(g, "rises", s.x - 600, 1550), Sum(g, KeptAs(g, "loose", s.x - 600, 1650), -1, 1, s.x - 450, 1650), 1, s.x - 350, 1550), s.x - 250, 1450), "y", 0.35f, 1400),
                 Sum(g, KeptAs(g, "loose", s.x - 100, 1700), -50, -9.8f * SurfTick, s.x + 50, 1700)).ConnectToValid(push.inputParameters[1]);
             Times(g, Towards(Rush(g, wave, Place("z", s.x - 1500, 1900), s.x - 1300, 1800), "z", 0.3f, 1800), KeptAs(g, "loose", s.x - 50, 1950), 1, s.x + 80, 1800).ConnectToValid(push.inputParameters[2]);
