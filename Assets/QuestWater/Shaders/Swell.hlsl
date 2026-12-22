@@ -110,14 +110,19 @@ float TsunamiAge()
     if (age < -1800.0) age += 3600.0;
     return age < TSUNAMI_LASTS ? age : -1.0;
 }
-#define TSUNAMI_HIGH 13.0 // its crest at the edge of the beach
+#define TSUNAMI_HIGH 17.0 // its crest at the edge of the beach
 float TsunamiAhead(float along, float age) { return along + TSUNAMI_FROM - TSUNAMI_PACE * age; }
-float TsunamiHigh(float along) { return TSUNAMI_HIGH * lerp(0.55, 1.0, smoothstep(-300.0, -60.0, along)) * lerp(1.0, 0.42, smoothstep(-14.0, 22.0, along)); }
+float TsunamiHigh(float along) { return TSUNAMI_HIGH * lerp(0.55, 1.0, smoothstep(-300.0, -60.0, along)) * lerp(1.0, 0.36, smoothstep(-14.0, 22.0, along)); }
+// Where on the wave one is: 0 its crest, 1 half way down its face, 2.5 its foot; below 0 its back.
+float TsunamiAt(float along, float ahead)
+{
+    float wide = 14.0 + 0.05 * max(-along - 36.0, 0.0); // the far sea's points lie wide apart
+    return ahead / (ahead > 0.0 ? 0.6 * wide : 1.5 * wide);
+}
 // 1 on its crest, falling off steeply ahead of it.
 float TsunamiCrest(float along, float ahead)
 {
-    float wide = 11.0 + 0.05 * max(-along - 36.0, 0.0); // the far sea's points lie wide apart
-    float to = 1.0 / cosh(clamp(ahead / (ahead > 0.0 ? 0.6 * wide : 1.5 * wide), -12.0, 12.0));
+    float to = 1.0 / cosh(clamp(TsunamiAt(along, ahead), -12.0, 12.0));
     return to * to;
 }
 float TsunamiRise(float along, float age)
@@ -133,15 +138,17 @@ float TsunamiFoam(float along, float age)
     float lip = smoothstep(0.72, 0.95, crest) * smoothstep(-7.0, -0.5, ahead), foot = ahead > 0.0 ? smoothstep(0.03, 0.08, crest) * (1.0 - smoothstep(0.12, 0.26, crest)) : 0.0;
     // Behind it the sea is laced with foam for a while.
     float left = ahead < 0.0 ? 0.5 * smoothstep(0.0, -8.0, ahead) * exp(ahead / 30.0) : 0.0;
-    return grown * max(max(lip, foot * smoothstep(-70.0, -20.0, along)), left);
+    return grown * max(max(lip, foot * smoothstep(-170.0, -60.0, along)), left);
 }
-// Adds it to the sea at xz. Returns how much of its foam is there, 0 to 1.
-float AddTsunami(float2 xz, inout SeaSample o)
+// Adds it to the sea at xz. Returns how much of its foam is there, 0 to 1. apart: metres between the points it is asked for; then its crest is
+// as broad as that, or it would pass between two of them and stand lower there.
+float AddTsunami(float2 xz, inout SeaSample o, float apart = 0.0)
 {
     float age = TsunamiAge();
     if (age < 0.0) return 0.0;
     float2 way = _SwellHeading.xy;
-    float along = dot(xz, way), rise = TsunamiRise(along, age), steep = (TsunamiRise(along + 0.5, age) - TsunamiRise(along - 0.5, age));
+    float along = dot(xz, way), ahead = TsunamiAhead(along, age);
+    float rise = TsunamiRise(along, age + (ahead - sign(ahead) * max(abs(ahead) - 0.5 * apart, 0.0)) / TSUNAMI_PACE), steep = (TsunamiRise(along + 0.5, age) - TsunamiRise(along - 0.5, age));
     o.height += rise;
     o.slope += steep * way;
     o.velocity += 1.25 * rise * way;

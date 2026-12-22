@@ -33,11 +33,11 @@ namespace QuestWater.EditorTools
         {
             ValueOutput M(string name, float x_, float y_, params object[] with) => Do(g, typeof(Mathf), name, x_, y_, with);
             ValueOutput Step(float from, float to, ValueOutput a, float x_, float y_) => M("SmoothStep", x_ + 150, y_, 0f, 1f, M("InverseLerp", x_, y_, from, to, a));
-            ValueOutput High(float y_) => Times(g, Sum(g, Step(-300, -60, along(x - 200, y_), x, y_), 13 * 0.45f, 13 * 0.55f, x + 350, y_), Sum(g, Step(-14, 22, along(x - 200, y_ + 150), x, y_ + 150), -0.58f, 1, x + 350, y_ + 150), 1, x + 550, y_);
+            ValueOutput High(float y_) => Times(g, Sum(g, Step(-300, -60, along(x - 200, y_), x, y_), 17 * 0.45f, 17 * 0.55f, x + 350, y_), Sum(g, Step(-14, 22, along(x - 200, y_ + 150), x, y_ + 150), -0.64f, 1, x + 350, y_ + 150), 1, x + 550, y_);
             ValueOutput Before(float y_) => M("InverseLerp", x, y_, -0.001f, 0.001f, ahead(x - 200, y_));
             ValueOutput Crest(float y_)
             {
-                var wide = Times(g, Sum(g, M("Max", x + 100, y_, Sum(g, along(x - 200, y_), -1, -36, x, y_), 0f), 0.05f, 11, x + 250, y_), Sum(g, Before(y_ + 200), -0.9f, 1.5f, x + 250, y_ + 200), 1, x + 400, y_);
+                var wide = Times(g, Sum(g, M("Max", x + 100, y_, Sum(g, along(x - 200, y_), -1, -36, x, y_), 0f), 0.05f, 14, x + 250, y_), Sum(g, Before(y_ + 200), -0.9f, 1.5f, x + 250, y_ + 200), 1, x + 400, y_);
                 var part = Add(g, new ScalarDivide(), x + 550, y_);
                 ahead(x + 300, y_ + 400).ConnectToValid(part.dividend);
                 wide.ConnectToValid(part.divisor);

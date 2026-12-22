@@ -36,6 +36,7 @@ Shader "QuestWater/World/TubeSpray"
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 float n = floor(v.pos.z + 0.5), life = 0.7 + 0.6 * frac(n * 0.3819), clock = fmod(_Time.y, 1800.0) / life + n * 0.6180340, part = frac(clock), age = life * part;
                 float3 r = frac((n + 17.0 * fmod(floor(clock), 64.0)) * float3(0.754878, 0.569840, 0.362437)), q = frac(r.yzx * 7.31 + n * 0.217);
+                if (_QWTsunami > 0.0) r.x = 0.5 + 0.56 * (r.x - 0.5); // where one looks
                 int row = (int)(r.x * (_Rows.x - 1.0) + 0.5) + (int)_Rows.x * (int)fmod(n, _Rows.y);
                 float4 crest = LOAD_TEXTURE2D_LOD(_QWTube, int2(17, row), 0), lip = LOAD_TEXTURE2D_LOD(_QWTube, int2(27, row), 0), foot = LOAD_TEXTURE2D_LOD(_QWTube, int2(50, row), 0);
                 float high = crest.y - foot.y, white = lip.w - 4.0 * floor(lip.w / 4.0); // the rest of it: LIES in Tube.hlsl
@@ -61,6 +62,25 @@ Shader "QuestWater/World/TubeSpray"
                     size *= 1.0 + 0.7 * bursts;
                     alpha = 0.62 * lands;
                 }
+                [branch] if (_QWTsunami > 0.0)
+                {
+                    // The great wave: a long veil torn back off its crest, and what its foot throws up before it.
+                    float3 at = lerp(crest.xyz, lip.xyz, q.x) + aside * (q.z - 0.5) * 3.0;
+                    if (fmod(n, 5.0) < 2.5)
+                    {
+                        p = at + float3(0.0, 0.5 + (2.0 + 4.0 * q.z) * age - 1.6 * age * age, 0.0) - way * (3.0 + 9.0 * q.y) * age;
+                        size = 1.4 + (3.0 + 3.4 * q.z) * part;
+                        alpha = 0.42;
+                    }
+                    else
+                    {
+                        float before = 15.0 + 7.0 * q.x;
+                        p = float3(crest.x, 0.0, crest.z) + aside * (q.z - 0.5) * 3.0 + way * (before + 4.0 * age);
+                        p.y = SEA_LEVEL + TsunamiRise(dot(p.xz, way.xz), TsunamiAge()) + 0.3 + (2.0 + 5.0 * q.y) * age - 4.0 * age * age;
+                        size = 0.8 + (1.6 + 1.6 * q.y) * part;
+                        alpha = 0.5 * smoothstep(-150.0, -60.0, dot(crest.xz, way.xz));
+                    }
+                }
                 // Nobody gets it in the face.
                 float3 toEye = GetCameraPositionWS() - p;
                 float off = length(toEye);
@@ -71,7 +91,7 @@ Shader "QuestWater/World/TubeSpray"
                 sincos(6.2831853 * q.x + part, s, c);
                 o.cs = TransformWorldToHClip(p + (right * (c * v.pos.x - s * v.pos.y) + top * (s * v.pos.x + c * v.pos.y)) * size);
                 o.uv = half2(v.pos.xy);
-                o.at = half2(r.yz * 4.0 + v.pos.xy * 0.16);
+                o.at = half2(r.yz * 4.0 + v.pos.xy * 0.3);
                 half3 light = half3(0.92, 0.95, 0.96) * (SKY_AMBIENT * 1.25h + SUN_COLOR * 0.26h);
                 o.colour = half4(Tone(light), half(alpha));
                 return o;
@@ -79,6 +99,7 @@ Shader "QuestWater/World/TubeSpray"
             half4 Frag(Varyings i) : SV_Target
             {
                 half lumps = SAMPLE_TEXTURE2D(_PatternTex, sampler_PatternTex, i.at).x, soft = saturate(1.0h - dot(i.uv, i.uv));
+                soft = saturate(1.35h * soft - 0.75h * lumps); // a torn border: round ones looked like bubbles
                 half a = i.colour.a * saturate(soft * 1.5h - 0.75h * (1.0h - lumps) * (1.0h - 0.4h * soft)) * soft;
                 return half4(i.colour.rgb * a, a);
             }

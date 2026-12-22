@@ -100,7 +100,7 @@ bool Finite(float x) { return (asuint(x) & 0x7f800000u) != 0x7f800000u; }
 float TsunamiHolds(float2 at)
 {
     float age = TsunamiAge();
-    return age < 0.0 ? 0.0 : (1.0 - smoothstep(4.0, 16.0, TsunamiAhead(dot(at, _SwellHeading.xy), age))) * smoothstep(0.0, 3.0, TSUNAMI_LASTS - age);
+    return age < 0.0 ? 0.0 : (1.0 - smoothstep(8.0, 22.0, TsunamiAhead(dot(at, _SwellHeading.xy), age))) * smoothstep(0.0, 3.0, TSUNAMI_LASTS - age);
 }
 bool Flooded(float2 at)
 {
@@ -181,6 +181,15 @@ float4 ContinuityCell(int2 i)
     return s;
 }
 
+#ifdef QW_WORLD
+// White water heaves and tumbles: how much higher or lower than its mean, from about -1 to 1.
+float Heaps(float2 p, float t)
+{
+    p += 0.45 * float2(sin(1.3 * p.y + 0.7 * t), sin(1.1 * p.x - 0.6 * t));
+    return 0.6 * sin(2.7 * p.x + 0.9 * p.y + 1.7 * t) * sin(3.1 * p.y - 0.6 * p.x - 1.3 * t) + 0.4 * sin(6.1 * p.x - 2.3 * p.y - 2.9 * t) * sin(5.3 * p.y + 2.1 * p.x + 2.3 * t);
+}
+#endif
+
 void SurfaceCell(int2 i, out float4 foamOut, out float4 surfOut)
 {
     float4 C = At(i), E = At(i + int2(1, 0)), S = At(i + int2(0, 1)), W = At(i + int2(-1, 0)), N = At(i + int2(0, -1));
@@ -236,7 +245,7 @@ void SurfaceCell(int2 i, out float4 foamOut, out float4 surfOut)
         slope *= 1.0 - open_;
         float calm_ = curls * smoothstep(-1.1, -0.6, curlB) * (1.0 - smoothstep(1.4, 1.8, curlB));
         calms = max(calms, calm_);
-        breaking = max(breaking * (1.0 - calm_), curlB > 0.0 ? curls * TubeFoam(curlU, curlB) : 0.0);
+        breaking = max(breaking * (1.0 - calm_), curlB > 0.0 ? curls * max(TubeFoam(curlU, curlB), smoothstep(1.0, 1.3, curlB) * smoothstep(0.3, 0.8, curlU) * (1.0 - smoothstep(1.7, 2.3, curlU))) : 0.0); // what is thrown ahead of its foot as well
     }
 #endif
     float into = max(max(W.y, 0.0) * smoothstep(0.02, 0.10, E.w - z), max(-C.y, 0.0) * smoothstep(0.02, 0.10, W.w - z))
@@ -266,10 +275,25 @@ void SurfaceCell(int2 i, out float4 foamOut, out float4 surfOut)
 #else
     const float most = 2.0;
 #endif
+#ifdef QW_WORLD
+    // Out where it is deep a crest does not whiten all along at once: that made one straight white line across the sea.
+    float2 spot = CellPosition(i);
+    breaking *= lerp(1.0, smoothstep(-0.15, 0.55, sin(0.52 * spot.x + 0.31 * spot.y + 1.3 * sin(0.23 * spot.y)) * sin(0.37 * spot.y - 0.19 * spot.x + 0.21 * SwellClock())), smoothstep(1.0, 1.6, h) * (1.0 - curls));
+#endif
     f.x += (breaking * 6.0 + slam * 1.6 + tip * 0.9 + post * 2.5) * _FrameDt;
     f.z += smoothstep(0.35, 1.5, speed) * smoothstep(0.6, 0.03, h) * smoothstep(DRY, 0.01, h) * 1.1 * _FrameDt;
     float pace = lerp(2.2, 1.0, smoothstep(0.0, 0.05, h));
     f.x = min(f.x, max(most, 0.97 * FoamAt(back).x));
+#ifdef QW_WORLD
+    // Its border spreads and it goes in patches, or what a wave leaves behind ends as if cut out.
+    [branch] if (f.x > 0.02 && _QWTsunami <= 0.0 && _QWSetQuality > -0.5)
+    {
+        const float wide = 3.5 / _N;
+        float beside_ = 0.25 * (FoamAt(back + float2(wide, 0.0)).x + FoamAt(back - float2(wide, 0.0)).x + FoamAt(back + float2(0.0, wide)).x + FoamAt(back - float2(0.0, wide)).x);
+        f.x = lerp(f.x, beside_, (1.0 - exp(-5.0 * _FrameDt)) * (1.0 - 0.8 * breaking));
+        pace *= 1.35 + 0.95 * Heaps(0.62 * spot, 0.35 * SwellClock());
+    }
+#endif
     f.x = max(f.x * exp(-_FrameDt * pace * (0.11 + 0.45 * f.x)) - 0.012 * _FrameDt, 0.0);
 #ifdef QW_WORLD
     // At once, as out at sea: the great wave comes in over the rim. Behind it no more than out there either, or the beach's square shows.
@@ -298,6 +322,48 @@ void SurfaceCell(int2 i, out float4 foamOut, out float4 surfOut)
     f.xz = min(f.xz, float2(2.0, 1.0) * inside);
     f.w *= inside;
 
+#ifdef QW_WORLD
+    // The solver's front is a step two cells wide, and drawn like that it is a wall. Where it is white, it is rounded off and heaves: the higher the front, the more.
+    [branch] if (_QWSetQuality > -0.5 && _QWTsunami <= 0.0 && h > 0.03 && calms < 0.99)
+    {
+    // The still water just ahead of it as well, or it keeps a wall below.
+    const float aside_ = 3.5 / _N;
+    float near_ = max(max(FoamAt(uv + float2(aside_, aside_)).x, FoamAt(uv - float2(aside_, aside_)).x), max(FoamAt(uv + float2(aside_, -aside_)).x, FoamAt(uv + float2(-aside_, aside_)).x));
+    float heaves = smoothstep(0.4, 1.1, max(f.x, near_)) * (1.0 - calms) * smoothstep(0.03, 0.25, h) * inside;
+    [branch] if (heaves > 0.0 && depth > 0.0)
+    {
+        // How high the front is; the higher, the further around it is rounded.
+        const int2 cross_[4] = { int2(6, 0), int2(-6, 0), int2(0, 6), int2(0, -6) };
+        const float2 ring[8] = { float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1), float2(1.6, 1.6), float2(-1.6, 1.6), float2(1.6, -1.6), float2(-1.6, -1.6) };
+        float sum = 2.0 * z, count = 2.0, low = z, top = z, squares = 0.0;
+        float2 leans = 0.0;
+        int k;
+        [unroll] for (k = 0; k < 4; k++)
+        {
+            float4 c = At(i + cross_[k]);
+            float there = c.x > DRY ? c.x + c.w : z;
+            sum += there; count += 1.0; low = min(low, there); top = max(top, there);
+            leans += (float2)cross_[k] * (there - z);
+        }
+        float reach = lerp(2.0, 7.0, smoothstep(0.35, 1.1, top - low));
+        [unroll] for (k = 0; k < 8; k++)
+        {
+            int2 off_ = (int2)round(ring[k] * reach);
+            float4 c = At(i + off_);
+            float there = c.x > DRY ? c.x + c.w : z;
+            sum += there; count += 1.0; low = min(low, there); top = max(top, there);
+            leans += (float2)off_ * (there - z);
+            squares += off_.x * off_.x;
+        }
+        float tall = saturate(top - low), t = SwellClock(), most_ = heaves * (0.015 + 0.2 * tall);
+        float own = Heaps(place, t), change = heaves * 0.9 * (sum / count - z) + most_ * own;
+        change = max(change, 0.02 - depth);
+        height += change;
+        depth += change;
+        slope = lerp(slope, leans / ((72.0 + squares) * _Dx), 0.8 * heaves) + most_ * 4.0 * float2(Heaps(place + float2(0.25, 0.0), t) - own, Heaps(place + float2(0.0, 0.25), t) - own);
+    }
+    }
+#endif
     foamOut = f;
     surfOut = float4(height, depth, slope);
 }

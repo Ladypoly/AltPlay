@@ -29,9 +29,9 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _QWBoardLands: 2.0899356e-16
-    - _QWBoardPace: -1.3840933e-11
-    - _QWBoardTurn: -9.573968e-15
+    - _QWBoardLands: 0
+    - _QWBoardPace: 0.000000033408146
+    - _QWBoardTurn: 0.005125421
     m_Colors: []
   m_BuildTextureStacks: []
   m_AllowLocking: 1

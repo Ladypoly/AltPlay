@@ -179,6 +179,7 @@ void SwellNow()
             Wire(water, ("_Rim", rim), ("_Orb", orb), ("_Touch", touch), ("_Tiles", tiles), ("_Dig", dig), ("_Bed", bed));
             Wire(foamMap, ("_Swell", now), ("_Orb", orb), ("_Touch", touch), ("_Tiles", tiles), ("_Dig", dig), ("_Bed", bed), ("_State", water), ("_Curls", CurlMap(water, now)));
             Wire(surface, ("_Swell", now), ("_Dig", dig), ("_Bed", bed), ("_State", water), ("_Curls", AssetDatabase.LoadAssetAtPath<Texture>(Folder + "/Curls.asset")));
+            Wire(Map("Smooth", flowing, 128, 128, GraphicsFormat.R16G16_SFloat, FilterMode.Bilinear, false, null, 12), ("_State", surface));
             // A texel for each point of the far sea's mesh, see BuildScene; in the last row how high the water stands at this player's head.
             var swell = Map("FarSwell", flowing, 4 * 64, 36 + 3, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Point, true, null, 6); // it keeps whether the player is under water
             Wire(swell, ("_Swell", now), ("_State", water));
@@ -274,6 +275,7 @@ void SwellNow()
             foreach (var m in new[] { beach, far })
             {
                 m.SetTexture("_QWSurf", surface);
+                if (m.HasTexture("_QWSmooth")) m.SetTexture("_QWSmooth", AssetDatabase.LoadAssetAtPath<Texture>(Folder + "/Smooth.asset"));
                 m.SetTexture("_QWFoam", foam);
                 m.SetTexture("_QWSand", sand);
                 m.SetTexture("_QWDig", dig);

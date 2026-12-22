@@ -14,7 +14,7 @@
 #define TUBE_MIDDLE 0.0 // across that way
 #define TUBE_HALF 48.0
 #define TUBE_LANE 31.0  // so far from the middle its two ends run past the island
-#define TUBE_RUNS 44.0  // metres from where it starts to break until they are there
+#define TUBE_RUNS 58.0  // metres from where it starts to break until they are there
 #define TUBE_S 56       // points of a cross-section, and cross-sections: as in WorldTube.cs
 #define TUBE_L 104
 
@@ -33,10 +33,10 @@ TubeWave TubeNow()
     if (_QWTsunami > 0.0) t.high = 0.0;
     t.high *= saturate(1.0 - _QWMosesU);
     // What it leaves of white water dies down before the beach, or every wave would run over half the island and take the sand castles along.
-    t.rolls = 0.36 * lerp(1.0, 0.06, smoothstep(-26.0, -16.0, t.crest));
+    t.rolls = 0.40 * lerp(1.0, 0.06, smoothstep(-22.0, -5.0, t.crest));
     float runs = t.crest - lerp(-45.0, -41.0, TubeDice(t.number, 2.0)), x = saturate(runs / TUBE_RUNS);
     t.open = runs < 0.0 ? 0.8 * runs : TUBE_LANE * (1.5 * x - 0.5 * x * x * x);
-    t.wide = lerp(8.0, 3.2, sqrt(x)); // the first lip is a broad one
+    t.wide = lerp(9.0, 5.0, sqrt(x)); // the first lip is a broad one
     t.peak = TUBE_MIDDLE + lerp(-6.0, 6.0, TubeDice(t.number, 3.0)) * (1.0 - x);
     return t;
 }
@@ -45,8 +45,14 @@ float TubeHump(float x) { x = clamp(x, -9.0, 9.0); float c = 2.0 / (exp(x) + exp
 float TubeHigh(TubeWave t, float across)
 {
     float e = abs(across - t.peak) - max(t.open, 0.0);
-    float shape = e > 0.0 ? lerp(0.22, 1.0, TubeHump(e / 14.0)) : lerp(0.5, 1.0, TubeHump(e / 9.0));
+    float shape = e > 0.0 ? lerp(0.22, 1.0, TubeHump(e / 14.0)) : lerp(0.62, 1.0, TubeHump(e / 13.0));
     return t.high * shape * (1.0 - smoothstep(TUBE_HALF - 14.0, TUBE_HALF - 2.0, abs(across - TUBE_MIDDLE)));
+}
+// The white water behind the tunnel, in wave heights: a tall wall where it has just fallen in, lower the longer ago that is.
+float TubeRolls(TubeWave t, float across)
+{
+    float since = max(t.open - abs(across - t.peak) - 1.5 * t.wide, 0.0);
+    return t.rolls * (1.0 + 0.85 * exp(-since / 11.0));
 }
 float TubeCrest(TubeWave t, float across)
 {
@@ -59,7 +65,7 @@ float TubeBreaks(TubeWave t, float across)
     float q = (t.open - abs(across - t.peak)) / t.wide;
     q = q < 1.0 ? q : q < 2.4 ? 1.0 + 0.35 * (q - 1.0) : q - 0.91;
     float2 p = _SwellHeading.xy * TubeCrest(t, across) + TubeRight() * across;
-    return min(q, 2.1 + 9.0 * (1.0 - smoothstep(31.0, 35.0, max(abs(p.x), abs(p.y))))); // out where there is no solver, the mesh carries the white water too
+    return min(q, 2.9 + 9.0 * (1.0 - smoothstep(31.0, 35.0, max(abs(p.x), abs(p.y))))); // out where there is no solver, the mesh carries the white water too
 }
 
 // The wave under the tunnel, as a height for each place: always a little below the mesh. In wave heights, as is u, the way ahead of its crest.
@@ -67,8 +73,10 @@ float TubeUnder(float u, float b, float high)
 {
     float stands = min(0.92 * TubeHump(u / 1.7), 0.95 * (1.0 - smoothstep(-1.0, 0.05, u)));
     float rolls = high * min(TubeHump(u / 2.0), 1.0 - smoothstep(0.2, 1.7, u));
-    return lerp(stands, rolls, smoothstep(1.45, 2.2, b));
+    return lerp(stands, rolls, smoothstep(1.45, 3.3, b));
 }
+// 1 on the beach and just before it, where its water has to come to rest.
+float TubeLands(float2 xz) { return smoothstep(-15.0, -7.0, dot(xz, _SwellHeading.xy)) * (1.0 - smoothstep(15.0, 22.0, abs(dot(xz, TubeRight()) - TUBE_MIDDLE))); }
 // For the solver: how much it follows the wave here (0 to 1), and how high that stands.
 float TubeHolds(float2 xz, out float rise, out float u, out float b)
 {
@@ -82,8 +90,9 @@ float TubeHolds(float2 xz, out float rise, out float u, out float b)
     u = (dot(xz, _SwellHeading.xy) - TubeCrest(t, across)) / max(high, 0.6);
     if (u < -5.0 || u > 3.2) return 0.0;
     b = TubeBreaks(t, across);
-    rise = high * TubeUnder(u, b, t.rolls);
-    return smoothstep(-5.0, -3.0, u) * (1.0 - smoothstep(1.8, 3.2, u)) * (1.0 - smoothstep(2.1, 2.6, b)) * smoothstep(0.1, 0.5, high);
+    rise = high * TubeUnder(u, b, TubeRolls(t, across));
+    // Before the beach it lets go: it must not lay water on the sand.
+    return (1.0 - TubeLands(xz)) * smoothstep(-5.0, -3.0, u) * (1.0 - smoothstep(1.8, 3.2, u)) * (1.0 - smoothstep(4.5, 6.5, b)) * smoothstep(0.1, 0.5, high);
 }
 // So far the sea keeps out of the way of the tunnel's mesh that lies over it. Both seas do so where they meet, or there is a step.
 float TubeDips(float2 xz)
@@ -99,7 +108,8 @@ float TubeSpends(float2 xz)
     TubeWave t = TubeNow();
     [branch] if (t.high < 0.1 || t.crest < -24.0 || t.crest > 34.0) return 0.0;
     float at = dot(xz, _SwellHeading.xy) - TubeCrest(t, dot(xz, TubeRight()));
-    return 0.55 * t.high * smoothstep(-24.0, -17.0, t.crest) * (1.0 - smoothstep(24.0, 34.0, t.crest)) * smoothstep(-8.0, -4.0, at) * (1.0 - smoothstep(5.0, 9.0, at));
+    float lands = TubeLands(xz);
+    return lerp(0.55, 4.0, lands) * t.high * smoothstep(-18.0, -12.0, t.crest) * (1.0 - smoothstep(10.0, 18.0, t.crest)) * smoothstep(-8.0 - 14.0 * lands, -4.0 - 14.0 * lands, at) * (1.0 - smoothstep(5.0, 9.0, at));
 }
 // Fresh foam: where the lip comes down, and all over what is left of it.
 float TubeFoam(float u, float b)
@@ -162,7 +172,7 @@ float2 TubeShape(float s, float b, float ragged, float rolls)
         else { float a = (s - AT_FOOT) / (1.0 - AT_FOOT); q = float2(1.05 + (TUBE_AHEAD - 1.05) * pow(a, 1.3), -0.05 * (1.0 - a) + 0.34 * TubeSplash(s, b)); }
         p = lerp(p, q, LEANS(b));
     }
-    float falls = smoothstep(1.45, 2.2, b);
+    float falls = smoothstep(1.45, 3.3, b);
     float2 r;
     r.x = behind ? back : 1.5 * pow(f, 0.8) + (TUBE_AHEAD - 1.5) * f * f * f * f;
     r.y = (rolls + 0.03) * (behind ? TubeHump(r.x / 2.0) : 1.0 - smoothstep(0.2, 1.7, r.x));

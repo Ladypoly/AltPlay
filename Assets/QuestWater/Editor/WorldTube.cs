@@ -69,7 +69,7 @@ namespace QuestWater.EditorTools
 
         // ---- the same wave for what floats on it
 
-        const float TubeEvery = 30, TubeFrom = -80, TubePace = 6, TubeLane = 31, TubeRuns = 44;
+        const float TubeEvery = 30, TubeFrom = -80, TubePace = 6, TubeLane = 31, TubeRuns = 58;
 
         /// <summary>TubeNow() in Tube.hlsl: how high its peak gets, where it begins to break, and where along it that is.</summary>
         static void TellTube(FlowGraph g, Action<string, ValueOutput> tell, float x, float y)
@@ -113,10 +113,10 @@ namespace QuestWater.EditorTools
             ValueOutput Sided(float inner, float outer, float y_) => M("Lerp", s.x - 550, y_, inner, outer, M("InverseLerp", s.x - 700, y_, -0.01f, 0.01f, Out(y_)));
             var far = Add(g, new ScalarDivide(), s.x - 600, y + 300);
             Out(y + 300).ConnectToValid(far.dividend);
-            Sided(9, 14, y + 500).ConnectToValid(far.divisor);
+            Sided(13, 14, y + 500).ConnectToValid(far.divisor);
             var over = M("Clamp", s.x - 500, y + 300, far.quotient, -9f, 9f);
             var peak = Times(g, M("Pow", s.x - 200, y + 300, Plus(g, M("Exp", s.x - 400, y + 300, over), M("Exp", s.x - 400, y + 400, Times(g, over, null, -1, s.x - 450, y + 400)), s.x - 300, y + 300), -2f), null, 4, s.x - 100, y + 300);
-            Holds(s, "tube high", Times(g, Times(g, Global(g, "_QWTubeHigh", s.x - 300, y + 900), M("Lerp", s.x - 50, y + 300, Sided(0.5f, 0.22f, y + 700), 1f, peak), 1, s.x + 50, y + 300),
+            Holds(s, "tube high", Times(g, Times(g, Global(g, "_QWTubeHigh", s.x - 300, y + 900), M("Lerp", s.x - 50, y + 300, Sided(0.62f, 0.22f, y + 700), 1f, peak), 1, s.x + 50, y + 300),
                 Sum(g, M("SmoothStep", s.x - 350, y + 1100, 0f, 1f, M("InverseLerp", s.x - 500, y + 1100, 34f, 46f, M("Abs", s.x - 650, y + 1100, K("tube aside", s.x - 800, y + 1100)))), -1, 1, s.x - 200, y + 1100), 1, s.x + 150, y + 300), y);
             s.x += 600;
             // In wave heights before its crest; and how far it has broken here.
@@ -129,7 +129,7 @@ namespace QuestWater.EditorTools
             // As q in TubeBreaks(): up to 2.3 it is a tunnel.
             var by = Add(g, new ScalarDivide(), s.x - 300, y + 300);
             Less(g, K("tube open", s.x - 700, y + 300), K("tube off", s.x - 700, y + 400), s.x - 500, y + 300).ConnectToValid(by.dividend);
-            M("Lerp", s.x - 450, y + 500, 8f, 3.2f, M("Sqrt", s.x - 550, y + 500, M("Clamp01", s.x - 620, y + 500, K("tube part", s.x - 700, y + 500)))).ConnectToValid(by.divisor);
+            M("Lerp", s.x - 450, y + 500, 9f, 5f, M("Sqrt", s.x - 550, y + 500, M("Clamp01", s.x - 620, y + 500, K("tube part", s.x - 700, y + 500)))).ConnectToValid(by.divisor);
             Holds(s, "tube breaks", by.quotient, y);
             ValueOutput Rise(float more, float y_)
             {
@@ -161,7 +161,7 @@ namespace QuestWater.EditorTools
             var place = Less(g, Sum(g, K("steer y", s.x - 1200, y + 300), 0.3f, 0.62f, s.x - 1000, y + 300), K("tube before", s.x - 1000, y + 450), s.x - 850, y + 300);
             var goes = AlongWave(g, (axis, x_, y_) => Of(g, typeof(Vector3), axis, x_ + 150, y_, Of(g, typeof(Rigidbody), "linearVelocity", x_, y_)), s.x - 1500, y + 600);
             var gains = Times(g, M("Clamp", s.x - 350, y + 300, Times(g, Less(g, Sum(g, place, 5, TubePace, s.x - 700, y + 300), goes, s.x - 600, y + 300), null, 0.12f, s.x - 450, y + 300), -0.3f, 0.45f), K("tube takes", s.x - 400, y + 500), 1, s.x - 200, y + 300);
-            // Along the wall it slides the faster, the more it points that way: at its best as fast as the wave breaks, 8 m/s.
+            // Along the wall it slides the faster, the more it points that way: at its best as fast as the wave breaks, 5 to 6 m/s.
             ValueOutput Aside(Type of, string what, float y_) { ValueOutput V(string axis, float y__) => Of(g, typeof(Vector3), axis, s.x - 1100, y__, Of(g, of, what, s.x - 1250, y__));
                 return Plus(g, Times(g, V("x", y_), null, SwellWay.y, s.x - 950, y_), Times(g, V("z", y_ + 100), null, -SwellWay.x, s.x - 950, y_ + 100), s.x - 800, y_); }
             var slides = Times(g, M("Clamp", s.x - 350, y + 900, Times(g, Less(g, Times(g, Aside(typeof(Transform), "forward", y + 900), null, 9, s.x - 700, y + 900), Aside(typeof(Rigidbody), "linearVelocity", y + 1200), s.x - 600, y + 900), null, 0.1f, s.x - 450, y + 900), -0.3f, 0.3f), K("tube takes", s.x - 400, y + 1100), 1, s.x - 200, y + 900);

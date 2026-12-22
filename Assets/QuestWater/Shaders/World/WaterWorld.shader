@@ -432,7 +432,7 @@ Shader "QuestWater/World/Water"
                 float i = at.x, r = at.y, t = 2.0 * fmod(i, side) / side - 1.0;
                 int edge = at.x / 64;
                 float2 p = edge == 0 ? float2(t, -1.0) : edge == 1 ? float2(1.0, t) : edge == 2 ? float2(-t, 1.0) : float2(-1.0, -t);
-                p = lerp(p, normalize(p), max(r - 1.0, 0.0) / rings) * (at.y == 0 ? half_ - 0.5 : half_ * pow(reach / half_, (r - 1.0) / rings));
+                p = lerp(p, normalize(p), max(r - 1.0, 0.0) / rings) * (at.y == 0 ? half_ - 0.5 : half_ * exp(log(reach / half_) * pow(max(r - 1.0, 0.0) / rings, 1.35)));
                 SwellRead();
                 SeaSample sea = SeaAt(p);
                 float keep = exp(-max(max(abs(p.x), abs(p.y)) - half_, 0.0) / 220.0);
@@ -440,7 +440,7 @@ Shader "QuestWater/World/Water"
                 sea.slope *= keep;
                 // Out of the way of the tunnel's mesh, which lies over it.
                 sea.height -= TubeDips(p);
-                float breaks = AddTsunami(p, sea); // the only foam out there
+                float breaks = AddTsunami(p, sea, max(abs(p.x), abs(p.y)) * 0.159 * pow(max(r - 1.0, 0.0) / rings, 0.35)); // so far its rings lie apart // the only foam out there
                 if (at.y == 0 && _QWTsunami > 0.0) sea.height -= 9.0; // hangs down inside the seam: where the great wave crosses it, one saw the sky through
                 return float4(sea.height + SEA_LEVEL, sea.slope, breaks);
             }
@@ -467,31 +467,31 @@ Shader "QuestWater/World/Water"
             {
                 float age = TsunamiAge(), crest = TSUNAMI_PACE * age - TSUNAMI_FROM;
                 b = 0.5 + 0.3 * sin(0.05 * across + 0.3 * age) + 0.12 * sin(0.13 * across - 0.45 * age); // never closed nor torn off: that looked like paper
-                b *= smoothstep(-230.0, -150.0, crest) * (1.0 - smoothstep(-8.0, 12.0, crest)) * (1.0 - smoothstep(0.75, 1.0, abs(across) / LIP_HALF));
+                b *= lerp(0.45, 1.0, smoothstep(-170.0, -60.0, crest)) * smoothstep(-230.0, -170.0, crest) * (1.0 - smoothstep(-8.0, 12.0, crest)) * (1.0 - smoothstep(0.75, 1.0, abs(across) / LIP_HALF));
                 float ragged = 1.0 + 0.05 * sin(0.37 * across + age), far = b * ragged;
-                float ahead, y, sinks = 1.4 * (1.0 - smoothstep(0.0, 0.2, b));
+                float ahead, y, sinks = 1.4 * (1.0 - smoothstep(0.0, 0.2, b)), peak = 2.2 + 1.6 * b * sin(0.071 * across - 0.2 * age); // its top goes up and down along the wave
                 if (s < 0.3)
                 {
                     float q = s / 0.3;
                     ahead = -7.0 * (1.0 - q);
-                    y = TsunamiRise(crest + ahead, age) + 2.2 * q * q * q - 4.0 * (1.0 - q) * (1.0 - q);
+                    y = TsunamiRise(crest + ahead, age) + peak * q * q * q - 4.0 * (1.0 - q) * (1.0 - q);
                     skin = ahead;
                 }
                 else
                 {
                     bool over = s < 0.62;
                     float q = over ? (s - 0.3) / 0.32 : 1.0 - (s - 0.62) / 0.3, t = far * max(q, 0.0);
-                    ahead = 11.0 * t;
-                    y = TsunamiRise(crest, age) + 2.2 + 5.0 * t - 14.5 * t * t;
-                    skin = 14.0 * far * (over ? max(q, 0.0) : 2.0 - max(q, 0.0));
+                    ahead = 14.0 * t;
+                    y = TsunamiRise(crest, age) + peak + 5.0 * t - 17.0 * t * t;
+                    skin = 17.0 * far * (over ? max(q, 0.0) : 2.0 - max(q, 0.0));
                     if (!over)
                     {
-                        float2 way = normalize(float2(11.0, 5.0 - 29.0 * t));
+                        float2 way = normalize(float2(14.0, 5.0 - 34.0 * t));
                         float2 under = float2(ahead, y) + float2(way.y, -way.x) * lerp(2.3, 0.25, saturate(q));
                         float into = smoothstep(0.86, 1.0, s);
                         // Its root lies deep in the wave: the solver's water stands a little lower than the formula, and one saw the sky between.
-                        ahead = lerp(under.x, -4.0, into);
-                        y = lerp(under.y, TsunamiRise(crest, age) - 9.0, into * into);
+                        ahead = lerp(under.x, -5.0, into);
+                        y = lerp(under.y, TsunamiRise(crest, age) - 11.0, into * into);
                     }
                 }
                 skin += crest;
@@ -504,15 +504,17 @@ Shader "QuestWater/World/Water"
                 [branch] if (_QWTsunami > 0.0) return GreatLip(s, across, b, skin);
                 float high = TubeHigh(t, across), c = across + 3.1 * t.number, scale = max(high, 0.6);
                 b = TubeBreaks(t, across);
-                float2 q = TubeShape(s, b, 0.98 + 0.05 * sin(0.9 * c) + 0.03 * sin(1.9 * c + 1.0), t.rolls) + TubeBoils(s, across, b, t.rolls);
+                float rolls = TubeRolls(t, across);
+                float2 q = TubeShape(s, b, 0.98 + 0.05 * sin(0.9 * c) + 0.03 * sin(1.9 * c + 1.0), rolls) + TubeBoils(s, across, b, rolls);
                 float crest = TubeCrest(t, across), broken = LEANS(b);
                 float2 p = _SwellHeading.xy * (crest + q.x * scale) + TubeRight() * across;
                 float over = s < AT_CREST ? 0.0 : s < AT_LIP ? 1.6 * (s - AT_CREST) / (AT_LIP - AT_CREST) : s < AT_FOOT ? 1.6 + 3.1 * (s - AT_LIP) / (AT_FOOT - AT_LIP) : q.x + 3.65;
                 skin = crest + scale * (s < AT_CREST ? q.x : lerp(q.x + 0.8 * (1.0 - q.y), over, broken));
                 // At its ends it dives under the water around it, and all of it does once the solver has the white water.
-                float shows = smoothstep(0.12, 0.6, high) * smoothstep(0.0, 0.12, s) * (1.0 - smoothstep(0.90, 1.0, s)) * (1.0 - smoothstep(2.15, 2.6, b));
-                float dives = 0.02 - 0.15 * max(1.0 - smoothstep(0.0, 0.04, s), smoothstep(0.96, 1.0, s)) - 0.15 * (1.0 - smoothstep(0.05, 0.3, high)) - 0.3 * smoothstep(2.15, 2.6, b);
-                return float3(p.x, lerp(min(RestAt(p), SEA_LEVEL + 0.4 + high) + dives, SEA_LEVEL + high * q.y, shows), p.y);
+                float shows = smoothstep(0.12, 0.6, high) * smoothstep(0.0, 0.12, s) * (1.0 - smoothstep(0.90, 1.0, s));
+                float dives = 0.02 - 0.15 * max(1.0 - smoothstep(0.0, 0.04, s), smoothstep(0.96, 1.0, s)) - 0.15 * (1.0 - smoothstep(0.05, 0.3, high));
+                float sinks = smoothstep(3.1, 3.9, b) * (0.3 + 0.7 * high * rolls); // whole, not laid on the water: see CurlPoint
+                return float3(p.x, lerp(min(RestAt(p), SEA_LEVEL + 0.4 + high) + dives, SEA_LEVEL + high * q.y, shows) - sinks, p.y);
             }
             float4 Frag(v2f_customrendertexture v) : SV_Target
             {
@@ -535,7 +537,7 @@ Shader "QuestWater/World/Water"
                     float3 n = cross(way, side);
                     return float4(dot(n, n) > 1e-12 ? normalize(n) : float3(0, 1, 0), skin);
                 }
-                if (great) return float4(p, 1.15 * exp(-pow((s - 0.62) / 0.05, 2.0)) + 0.6 * smoothstep(0.22, 0.6, s) * (1.0 - smoothstep(0.62, 0.72, s)));
+                if (great) return float4(p, 1.2 * exp(-pow((s - 0.62) / (s < 0.62 ? 0.045 : 0.075), 2.0)) + 0.36 * smoothstep(0.22, 0.6, s) * (1.0 - smoothstep(0.62, 0.72, s)));
                 // White: the edge of the lip, streaks down its back, and all of it as it falls in.
                 float lip = exp(-pow((s - AT_LIP) / 0.045, 2.0)) * smoothstep(0.05, 0.4, b);
                 float throws = smoothstep(AT_CREST - 0.04, AT_LIP, s) * (1.0 - smoothstep(AT_LIP, AT_LIP + 0.10, s)) * smoothstep(0.2, 0.9, b);
@@ -668,16 +670,16 @@ Shader "QuestWater/World/Water"
                 float broken = LEANS(b);
                 float over = s < AT_CREST ? 0.0 : s < AT_LIP ? 1.6 * (s - AT_CREST) / (AT_LIP - AT_CREST) : s < AT_FOOT ? 1.6 + 3.1 * (s - AT_LIP) / (AT_FOOT - AT_LIP) : q.x + 3.65;
                 skin = crest + scale * (s < AT_CREST ? q.x : lerp(q.x + 0.8 * (1.0 - q.y), over, broken));
-                // It grows out of the water as that begins to lean, and goes back into it.
-                // Never up on a stone or a pile: there it stood as a spike.
+                // It comes up out of the water as that begins to lean, and sinks back into it whole: laid on the water while it did, it took on the
+                // solver's front, a cliff two cells wide, and its points jumped up and down that by turns.
+                float grown = smoothstep(0.12, 0.4, c.y) * smoothstep(-1.1, -0.2, b) * (1.0 - falls);
+                float y = c.w + c.y * q.y - (1.0 - grown) * (0.35 + 1.15 * c.y); // all of it, the highest too: where one cross-section was done before the next, what still stood out was a shard
+                // Behind its crest it lies on the water, ahead of its foot it goes under. Never up on a stone or a pile: there it stood as a spike.
                 float rest = min(RestAt(p), c.w + max(c.y, 0.2) + 0.1);
-                // As it falls in, below the lowest water around: the front beside it is a wall, and it stuck out of that in shards.
-                [branch] if (falls > 0.0) rest = lerp(rest, min(rest, min(RestAt(p + 0.7 * _SwellHeading.xy), RestAt(p - 0.7 * _SwellHeading.xy))), falls);
-                float shows = smoothstep(0.12, 0.4, c.y) * smoothstep(-1.1, -0.2, b) * (1.0 - smoothstep(0.90, 1.0, s)) * (1.0 - falls);
-                float dives = 0.015 - 0.3 * falls - 0.12 * max(1.0 - smoothstep(0.0, 0.05, s), smoothstep(0.95, 1.0, s)) - 0.12 * (1.0 - smoothstep(0.12, 0.35, c.y)) - 0.05 * (1.0 - smoothstep(-1.1, -0.8, b));
-                float y = c.w + c.y * q.y;
-                if (s <= AT_CREST) y = max(y, rest + 0.01 - 0.3 * falls);
-                return float3(p.x, lerp(rest + dives, y, shows), p.y);
+                y = lerp(y, max(y, rest + 0.01), grown * (1.0 - smoothstep(0.18, AT_CREST, s)));
+                y = lerp(y, min(rest, c.w + 0.25) - 0.12, smoothstep(0.90, 1.0, s));
+                y -= 0.12 * (1.0 - smoothstep(0.0, 0.05, s));
+                return float3(p.x, y, p.y);
             }
             float4 Frag(v2f_customrendertexture v) : SV_Target
             {
@@ -735,6 +737,30 @@ Shader "QuestWater/World/Water"
                 SeaSample sea = SeaAt(p);
                 AddTsunami(p, sea);
                 return float4(sea.height, sea.velocity, 0.0);
+            }
+            ENDHLSL
+        }
+        Pass
+        {
+            // The drawn water, evened out over a metre: for those points of its mesh that stand that far apart. A front is two cells wide; it fell
+            // between them, and from the beach looked like the teeth of a saw. x: height times how much of it is water, y: how much is.
+            Name "Smooth"
+            HLSLPROGRAM
+            #pragma vertex CustomRenderTextureVertexShader
+            #pragma fragment Frag
+            float4 Frag(v2f_customrendertexture v) : SV_Target
+            {
+                float2 cell = floor(v.globalTexcoord.xy * 512.0);
+                float2 sum = 0.0;
+                [unroll] for (int j = 0; j < 4; j++)
+                    [unroll] for (int i = 0; i < 4; i++)
+                    {
+                        float2 off = 2.0 * float2(i, j) - 3.0, near = 1.0 - abs(off) / 5.0;
+                        float4 s = tex2Dlod(_State, float4((cell + off) / 512.0, 0, 0)); // here the drawn surface: between four cells
+                        float wet = near.x * near.y * smoothstep(0.03, 0.12, s.y);
+                        sum += float2(s.x, 1.0) * wet;
+                    }
+                return float4(sum / 5.76, 0.0, 0.0);
             }
             ENDHLSL
         }

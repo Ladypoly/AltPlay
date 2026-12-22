@@ -32,13 +32,13 @@ namespace QuestWater
             var vertices = new List<Vector3>();
             var points = new List<Vector2>(); // which one it is: its texel in the world's texture of the far sea
             var indices = new List<int>();
-            float grow = Mathf.Pow(reach / half, 1f / rings);
+            float grows = Mathf.Log(reach / half);
             rings++; // the apron is one more
             for (int r = 0; r <= rings; r++)
             {
                 // The first ring hangs down inside the seam like an apron: whenever the far sea stood higher than the near edge,
                 // one saw the sky below it as a thin white line.
-                float s = r == 0 ? half - 0.5f : half * Mathf.Pow(grow, r - 1); // the second one is the seam itself
+                float s = r == 0 ? half - 0.5f : half * Mathf.Exp(grows * Mathf.Pow((r - 1) / (rings - 1f), 1.35f)); // the second one is the seam itself; close together there, as in the pass "Far swell"
                 float y = r == 0 ? -1f : 0f;
                 for (int i = 0; i < around; i++)
                 {
@@ -64,7 +64,7 @@ namespace QuestWater
             for (int i = 0; i < vertices.Count; i++)
             {
                 int r = i / around, to = r;
-                foreach (int stays in new[] { 14, 18, 24, 30 }) if (r >= stays && r < rings) to = stays;
+                foreach (int stays in new[] { 18, 22, 27, 32 }) if (r >= stays && r < rings) to = stays;
                 int j = to * around + i % around;
                 plain.Add(new Vector4(vertices[j].x, vertices[j].z, points[j].x, points[j].y));
             }

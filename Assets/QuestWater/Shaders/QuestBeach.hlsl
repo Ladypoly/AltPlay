@@ -91,6 +91,12 @@ struct Varyings
     UNITY_VERTEX_OUTPUT_STEREO
 };
 
+#ifdef QW_WORLD
+#define LACE_DRIFTS (_QWTsunami > 0.0 ? 0.03h : 0.15h) // the flood is rough: more would smear it
+#else
+#define LACE_DRIFTS 0.15h
+#endif
+
 // A wave never closes over the eyes: near them the water is pressed down to a hollow just below. The sea is one layer
 // with nothing under it, so from below there would only be wrong colours. Both eyes use the point between them.
 float BelowEyes(float3 p, float depth)
@@ -100,7 +106,19 @@ float BelowEyes(float3 p, float depth)
     // still closes over the eyes. The near sea does as the far one, so that they meet at the seam.
     float out_ = max(abs(eye.x), abs(eye.z)), rim = 0.5 * _QWDomain;
     float apart = 0.17 * out_ * smoothstep(rim - 1.0, rim + 0.5, out_);
-    float top = eye.y - 0.25 + 0.4 * max(length(p.xz - eye.xz) - apart, 0.0);
+    float rises = 0.4;
+    #ifdef QW_WORLD
+    float age = TsunamiAge();
+    if (age > 0.0)
+    {
+        // As steep as the great wave while that comes: or it lay down before whoever stood in front of it.
+        float comes = smoothstep(-9.0, 1.0, TsunamiAhead(dot(eye.xz, _SwellHeading.xy), age));
+        rises = lerp(0.4, 1.8, comes);
+        apart *= 1.0 - 0.6 * comes;
+        depth *= 10.0;
+    }
+    #endif
+    float top = eye.y - 0.25 + rises * max(length(p.xz - eye.xz) - apart, 0.0);
     return p.y - clamp(p.y - top, 0.0, max(depth, 0.0));
 }
 
@@ -127,12 +145,14 @@ float Wider(float own, float4 up, float want)
     float3 goes = smoothstep(float3(1.3, 2.6, 5.2), float3(2.0, 4.0, 8.0), want / max(up.w, 0.01));
     return lerp(lerp(lerp(own, up.x, goes.x), up.y, goes.y), up.z, goes.z);
 }
-float2 WiderPlace(float2 xz, float4 upX, float4 upZ)
+TEXTURE2D(_QWSmooth); // see the pass "Smooth" in WaterWorld.shader
+float2 WiderPlace(float2 xz, float4 upX, float4 upZ, out float apart)
 {
     float3 eye = MiddleEye();
     float2 off = xz - eye.xz;
     float want = dot(off, off) / (LOD_PIXELS * max(abs(eye.y - SEA_LEVEL), 1.2)); // metres of water that look about ten pixels high
     if (_QWSetQuality < -0.5) want = max(2.0 * want, 0.25);
+    apart = max(want, upZ.w);
     return float2(Wider(xz.x, upX, want), Wider(xz.y, upZ, want));
 }
 #endif
@@ -184,7 +204,8 @@ Varyings Vert(Attributes v)
     // Either the fine points or those they stand in for. A triangle with a corner at zero, w too, has no area: it is not drawn.
     if (fine ? patch_.z < 0.5 : patch_.z > 0.5 && max(aside.x, aside.y) < PATCH_HALF - 0.06) return o;
     if (fine) p = float3(p.x + patch_.x, 0.0, p.z + patch_.y);
-    else p.xz = WiderPlace(p.xz, v.upX, v.upZ);
+    float apart = 0.0;
+    if (!fine) p.xz = WiderPlace(p.xz, v.upX, v.upZ, apart);
     #endif
     float2 at = p.xz / _QWDomain + 0.5;
     float4 drawn;
@@ -193,6 +214,15 @@ Varyings Vert(Attributes v)
     else drawn = SAMPLE_TEXTURE2D_LOD(_QWSurf, sampler_LinearClamp, at, 0);
     o.steep = half(smoothstep(0.2, 0.6, length(drawn.zw)));
     #ifdef QW_WORLD
+    apart = smoothstep(0.3, 0.75, apart) * (1.0 - smoothstep(31.0, 33.5, max(abs(p.x), abs(p.z)))) * smoothstep(0.02, 0.15, drawn.y);
+    UNITY_BRANCH
+    if (apart > 0.0 && _QWTsunami <= 0.0)
+    {
+        float2 even = SAMPLE_TEXTURE2D_LOD(_QWSmooth, sampler_LinearClamp, at, 0).xy;
+        float more = apart * smoothstep(0.2, 0.7, even.y) * (even.x / max(even.y, 0.05) - drawn.x);
+        more = max(more, 0.02 - drawn.y);
+        drawn.xy += more;
+    }
     float4 sands = SAMPLE_TEXTURE2D_LOD(_QWSand, sampler_LinearClamp, at, 0);
     LayOver(p.xz, drawn.x, drawn.y, sands);
     #endif
@@ -247,6 +277,10 @@ half4 Frag(Varyings i
 #endif
     float2 stepX = ddx(skin), stepY = ddy(skin);
     float texels = log2(max(sqrt(max(dot(stepX, stepX), dot(stepY, stepY))) * 512.0, 1e-6)) - 0.7;
+#if defined(QW_WORLD) && !defined(TUBE) && !defined(FAR_SEA)
+    float3 wholeX = ddx(i.ws), wholeY = ddy(i.ws); // the same along the face of a wave
+    float texelsWhole = log2(max(sqrt(max(dot(wholeX, wholeX), dot(wholeY, wholeY))) * 512.0, 1e-6)) - 0.7;
+#endif
     #define READ(map, uv, scale) SAMPLE_TEXTURE2D_LOD(map, sampler##map, uv, texels + log2(scale))
 
     #ifdef QW_WORLD
@@ -278,7 +312,17 @@ half4 Frag(Varyings i
     half clears = lerp(1.0h - half(i.skin.z), half(smoothstep(0.02, 0.6, i.ws.y - below.x)), _QWTsunami > 0.0 ? 0.0h : within); // the great wave stands over its own lip: a jagged border
     // Its ripples are laid along the wave, up the wall and over. Where it lies on the sea it must have the sea's own, or its rim shows as a seam.
     half owns = max(clears, saturate(2.0h - 2.2h * i.faces.y));
-    half foam = max(max(i.faces.w, 0.0h), around * smoothstep(0.55h, 0.9h, i.faces.y)), wet = 1.0h, turbid = 0.0h, grain = 0.5h, contact = 0.0h, lit = 1.0h;
+    half ragged = _QWTsunami > 0.0 ? 1.0h : 0.12h + 0.88h * smoothstep(0.0h, 0.5h, clears); // its white thins out to lace where it meets the water: no line along its foot
+    half foam = max(max(i.faces.w, 0.0h) * ragged, around * max(smoothstep(0.55h, 0.9h, i.faces.y), 1.0h - ragged)), wet = 1.0h, turbid = 0.0h, grain = 0.5h, contact = 0.0h, lit = 1.0h;
+    half veins = 0.5h;
+    UNITY_BRANCH
+    if (_QWTsunami > 0.0)
+    {
+        // The great wave's lip: water drawn out in threads by the throw.
+        float2 way_ = _SwellHeading.xy;
+        veins = READ(_PatternTex, float2(dot(skin, float2(way_.y, -way_.x)) * 0.17, dot(skin, way_) * 0.028), 0.17).x;
+        foam += 0.55h * smoothstep(0.5h, 0.85h, veins) * (0.35h + foam);
+    }
 #elif defined(FAR_SEA)
     half depth = 2.2h + half(SEA_LEVEL);
     half2 slope = i.slope;
@@ -339,10 +383,31 @@ half4 Frag(Varyings i
     UNITY_BRANCH
     if (_QWTsunami > 0.0)
     {
-        // Foam is drawn out in streaks up its face, and daylight comes through where it stands.
-        float2 way = _SwellHeading.xy, streak = float2(dot(xz, float2(way.y, -way.x)) * 0.21, dot(xz, way) * 0.035 - i.ws.y * 0.02);
-        tall = half(saturate((i.ws.y - SEA_LEVEL - 1.0) * 0.14)) * smoothstep(0.2h, 0.8h, length(slope));
-        foam = max(foam, 0.6h * tall * smoothstep(0.52h, 0.82h, READ(_PatternTex, streak, 0.21).x));
+        // Told for each pixel, by the same formula near and far: between the far sea's points its white came and went, and the solver's covered
+        // its whole face. It is a wall of clear water, white where its lip comes off and where its foot rolls the sea up before it.
+        float2 way = _SwellHeading.xy;
+        float age = TsunamiAge(), along = dot(xz, way), across = dot(xz, float2(way.y, -way.x)), ahead = TsunamiAhead(along, age), u = TsunamiAt(along, ahead);
+        UNITY_BRANCH
+        if (age > 0.0 && u > -3.6 && u < 3.2)
+        {
+            float crest = along - ahead;
+            half at_ = half(u), told = smoothstep(-3.6h, -2.4h, at_) * (1.0h - smoothstep(2.8h, 3.2h, at_)), grown = half(smoothstep(2.0, 12.0, age)), comes = half(smoothstep(-170.0, -60.0, crest));
+            #ifdef FAR_SEA
+            slope = lerp(slope, half2(way * (TsunamiRise(along + 0.5, age) - TsunamiRise(along - 0.5, age))), told);
+            #endif
+            half rise = half(TsunamiCrest(along, ahead));
+            tall = grown * rise * smoothstep(-0.25h, 0.35h, at_);
+            half3 lumps = READ(_PatternTex, float2(across, along - 0.6 * crest) * 0.031, 0.031).xyz - 0.5h;
+            half streaks = READ(_PatternTex, float2(across * 0.17, along * 0.028), 0.17).x;
+            // Its foot: always there once it has come up, and climbing as the ground does; on the beach it is all that is left of the wave.
+            half climbs = lerp(lerp(2.35h, 1.45h, comes), 0.8h, half(smoothstep(-22.0, 12.0, crest)));
+            half rolls = smoothstep(0.0h, 0.35h, comes) * smoothstep(climbs - 0.2h, climbs + 0.3h, at_ + 0.9h * lumps.y + 0.45h * (streaks - 0.5h)) * (1.0h - smoothstep(2.55h, 2.9h, at_ + 0.6h * lumps.z));
+            half falls = smoothstep(0.42h, 0.05h, at_ + 0.7h * lumps.z + 0.4h * (streaks - 0.5h)) * smoothstep(-0.5h, -0.1h, at_);
+            half back = at_ < 0.0h ? 0.62h * exp(0.9h * at_) : 0.0h;
+            half drawn = 0.42h * tall * smoothstep(0.55h, 0.85h, streaks);
+            turbid *= 1.0h - told;
+            foam = lerp(foam, grown * max(max(1.15h * rolls, 0.95h * falls), max(back, drawn)), told);
+        }
     }
 #endif
     // Dry sand needs nothing of the water, and deep water nothing of its floor.
@@ -448,10 +513,12 @@ half4 Frag(Varyings i
 #ifdef TUBE
         // Daylight comes through the wall where it is thin, and most of all up in the lip.
         half high = half(saturate((i.ws.y - SEA_LEVEL) * 0.42)) * clears, stands = half(1.0 - abs(out_.y));
+        UNITY_BRANCH
+        if (_QWTsunami > 0.0) body *= 0.45h + 1.1h * half(saturate(dot(out_, float3(_SwellHeading.x, 0.0, _SwellHeading.y)) * 0.5 + 0.5)) * (0.5h + veins); // the hollow under the lip
         body += half3(0.03, 0.42, 0.38) * (_QWTsunami > 0.0 ? 0.4h : 1.0h) * (high * (0.3h + 0.7h * stands)) * (0.82h + 0.22h * caustic) * WEATHER_TINT;
         through *= 1.0h - 0.9h * high;
 #else
-        body += half3(0.015, 0.23, 0.22) * tall * (0.7h + 0.5h * caustic) * WEATHER_TINT;
+        body += half3(0.012, 0.33, 0.28) * (tall * (0.25h + 0.85h * tall)) * (0.7h + 0.5h * caustic) * WEATHER_TINT; // thin at the top: there the light comes through
         through *= 1.0h - 0.9h * tall;
 #endif
         water = lerp(body, floorLit, through);
@@ -468,19 +535,41 @@ half4 Frag(Varyings i
         UNITY_BRANCH
         if (foam > 0.05h)
         {
-            half lace = READ(_PatternTex, skin * 0.62 + s * 0.15 + (r1 + r2) * 0.07, 0.62).x;
+            half steep = smoothstep(0.25h, 0.8h, length(slope)), calmer = 1.0h - 0.75h * steep;
+            // On the face of a breaker it is laid along the face, not on from above, which drew it out into streaks.
+            float2 laid_ = skin;
+            float coarse_ = texels;
+#if defined(QW_WORLD) && !defined(TUBE) && !defined(FAR_SEA)
+            half stands_ = smoothstep(0.55h, 1.1h, length(slope));
+            laid_ += (float2)slope * (stands_ / max(length((float2)slope), 0.01)) * (i.ws.y - SEA_LEVEL);
+            coarse_ = lerp(texels, texelsWhole, (float)stands_);
+#endif
+            half lace = SAMPLE_TEXTURE2D_LOD(_PatternTex, sampler_PatternTex, laid_ * 0.62 + s * (LACE_DRIFTS * (1.0h - steep)) + (r1 + r2) * 0.07, coarse_ + log2(0.62)).x;
 #ifdef TUBE
             lace = lerp(READ(_PatternTex, xz * 0.62 + s * 0.15 + (r1 + r2) * 0.07, 0.62).x, lace, owns);
 #endif
             half blur = 0.17h * half(saturate(exp2(texels + 0.7) * 0.62)); // as far as it changes from pixel to pixel
             half open = 1.0h - min(foam * 0.95h, 0.9h); // even thick foam keeps its bubbles
-            // On the steep face of a breaker the lace, laid on from above, is drawn out into spikes: blur it there.
-            half steep = smoothstep(0.25h, 0.8h, length(slope));
+#ifdef QW_WORLD
+            steep *= 0.45h;
+#endif
             lace = lerp(lace, 0.55h, 0.8h * steep);
             white = smoothstep(open - 0.2h * steep - blur, open + 0.28h + 0.3h * steep + blur, lace) * smoothstep(0.05h, 0.35h, foam);
             // It lies in heaps: lit on the side to the sun, and dark between them.
-            half3 heaps = normalize(N + half3(r1.x + r2.x, 0.0h, r1.y + r2.y) * 0.9h);
+            half3 heaps = normalize(N + half3(r1.x + r2.x, 0.0h, r1.y + r2.y) * 0.9h * calmer); // the ripples are streaks on a steep face
             foamLit = half3(0.90, 0.92, 0.92) * (0.42h + 0.52h * lace + 0.2h * pattern.y) * (SUN_COLOR * 0.5h * saturate(dot(heaps, SUN_DIR) * 0.85h + 0.3h) + SKY_AMBIENT); // some light comes through from behind
+#ifdef QW_WORLD
+            // Thick foam is lumps upon lumps: round ones, bright towards the sun, dark in the folds.
+            half thick = smoothstep(0.7h, 1.3h, foam);
+            UNITY_BRANCH
+            if (SMOOTH_EDGE && thick > 0.0h)
+            {
+                float2 at_ = laid_ * 0.27 + (r1 + r2) * 0.03;
+                float soft = max(coarse_ + log2(0.27), 3.8);
+                half fold = SAMPLE_TEXTURE2D_LOD(_PatternTex, sampler_PatternTex, at_, soft).x, fold2 = SAMPLE_TEXTURE2D_LOD(_PatternTex, sampler_PatternTex, at_ + float2(0.018, -0.024), soft).x;
+                foamLit *= lerp(1.0h, clamp(1.0h - 0.45h * (fold - 0.45h) + 1.0h * (fold2 - fold), 0.74h, 1.16h), thick);
+            }
+#endif
         }
 #ifdef QW_WORLD
         // The party (WorldParty.cs): the sea glows where it is stirred, in slow bands of colour.
