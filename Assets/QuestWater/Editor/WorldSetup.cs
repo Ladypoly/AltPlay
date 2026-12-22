@@ -160,7 +160,9 @@ void SwellNow()
         static CustomRenderTexture Water(Texture state, Texture foam, Texture bed, Texture sand, out CustomRenderTexture foamMap, out CustomRenderTexture surface, out CustomRenderTexture dig)
         {
             const string touching = "QuestWater/World/Touch", flowing = "QuestWater/World/Water";
+            var jets = Map("Jets", touching, 64, 12, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Point, true, null, 3); // see JetTrail.hlsl
             var touch = Map("Touch", touching, 40, 2, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Point, true, null, 0);
+            Wire(touch, ("_Jets", jets));
             var tiles = Map("Tiles", touching, 32, 32, GraphicsFormat.R16G16B16A16_SFloat, FilterMode.Point, false, null, 1);
             dig = Map("Dig", touching, 768, 768, GraphicsFormat.R16G16B16A16_SFloat, FilterMode.Bilinear, true, null, 2);
             var water = Map("Water", flowing, Grid, Grid, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Point, true, state, 0, 1);

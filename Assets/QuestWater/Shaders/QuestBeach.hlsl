@@ -56,6 +56,8 @@ float4 Rounded(Texture2D map, float2 uv)
 // screen, then to draw it. With the table of the swell in here the two did not agree, and where a tile missed a triangle the sky showed
 // through, cut off along the tile. So the world's water takes its height from textures alone: worked out once, for both.
 #if defined(QW_WORLD) && defined(FAR_SEA)
+#include "World/ReefConst.hlsl"
+float _QWReefOn;
 TEXTURE2D_FLOAT(_QWFar); // a texel for each point of the mesh: height, slope
 struct Attributes { float3 pos : POSITION; float2 point_ : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
 #else
@@ -81,7 +83,11 @@ struct Varyings
 float BelowEyes(float3 p, float depth)
 {
     float3 eye = MiddleEye();
-    float top = eye.y - 0.25 + 0.4 * length(p.xz - eye.xz);
+    // Out at sea the points lie far apart, an eighth of the way to the middle: the hollow must reach the next ones, or a triangle between them
+    // still closes over the eyes. The near sea does as the far one, so that they meet at the seam.
+    float out_ = max(abs(eye.x), abs(eye.z)), rim = 0.5 * _QWDomain;
+    float apart = 0.17 * out_ * smoothstep(rim - 1.0, rim + 0.5, out_);
+    float top = eye.y - 0.25 + 0.4 * max(length(p.xz - eye.xz) - apart, 0.0);
     return p.y - clamp(p.y - top, 0.0, max(depth, 0.0));
 }
 
@@ -105,12 +111,17 @@ Varyings Vert(Attributes v)
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
     float3 p = v.pos;
 #if defined(FAR_SEA) && defined(QW_WORLD)
-    float3 swell = LOAD_TEXTURE2D_LOD(_QWFar, int2(v.point_ + 0.5), 0).xyz;
+    float4 swell = LOAD_TEXTURE2D_LOD(_QWFar, int2(v.point_ + 0.5), 0);
     p.y += swell.x;
     o.slope = half2(swell.yz);
     o.under = UnderWater() > 0.0 ? 1.0h : 0.0h;
-    if (o.under > 0.5h) p.y = -2.2 - 2.5 * smoothstep(36.0, 80.0, max(abs(p.x), abs(p.z)));
-    else p.y = BelowEyes(p, 2.0);
+    if (o.under > 0.5h)
+    {
+        p.y = -2.2 - 2.5 * smoothstep(36.0, 80.0, max(abs(p.x), abs(p.z)));
+        // The reef has a floor of its own, deeper than this one. Only while it is there: a graph puts it away else.
+        if (_QWReefOn > 0.5 && length(p.xz - REEF_AT) < REEF_WIDE - 1.0) p.y = -14.0;
+    }
+    else { p.y = BelowEyes(p, 2.0); o.under = -half(swell.w); } // below nothing: foam, on the great wave alone
 #elif defined(FAR_SEA)
     float away = max(max(abs(p.x), abs(p.z)) - 0.5 * _QWDomain, 0.0);
     float keep = exp(-away / 220.0);
@@ -142,7 +153,7 @@ Varyings Vert(Attributes v)
     p.y = drawn.x;
     p.y = BelowEyes(p, drawn.y) + apron;
     o.under = UnderWater() > 0.0 ? 1.0h : 0.0h;
-    if (o.under > 0.5h) p.y = drawn.x - max(drawn.y, 0.0);
+    if (o.under > 0.5h) { p.y = drawn.x - max(drawn.y, 0.0); p = UnderRoof(p); }
     #else
     p.y = drawn.x;
     p.y = BelowEyes(p, drawn.y);
@@ -199,7 +210,12 @@ half4 Frag(Varyings i
 #ifdef FAR_SEA
     half depth = 2.2h + half(SEA_LEVEL);
     half2 slope = i.slope;
-    half foam = 0.0h, wet = 1.0h, turbid = 0.0h;
+    #ifdef QW_WORLD
+    half foam = 1.6h * max(-i.under, 0.0h);
+    #else
+    half foam = 0.0h;
+    #endif
+    half wet = 1.0h, turbid = 0.0h;
     half2 sandSlope = 0.0h;
     half grain = 0.5h, contact = 0.0h, lit = 1.0h;
     half drop = 1.0h;

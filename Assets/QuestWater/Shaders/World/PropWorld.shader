@@ -103,8 +103,10 @@ Shader "QuestWater/World/Prop"
                     o.water = half2(lerp(LOAD_TEXTURE2D_LOD(_Stones, int2(a, row), 0).xy, LOAD_TEXTURE2D_LOD(_Stones, int2(b, row), 0).xy, f));
                 }
                 #endif
+                ws = UnderRoof(ws);
                 float3 fromEye = ws - GetCameraPositionWS();
                 o.haze = HazeOver(fromEye);
+                o.color.rgb *= UnderTint(fromEye);
                 #ifndef BAKED
                 o.n = half3(TransformObjectToWorldNormal(v.n));
                 o.toEye = -fromEye;

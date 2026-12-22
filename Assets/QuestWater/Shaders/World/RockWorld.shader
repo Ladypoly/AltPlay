@@ -36,7 +36,7 @@ Shader "QuestWater/World/Rock"
                 o.os = v.pos;
                 o.which = v.which.x;
                 o.under = UnderWater() > 0.0 ? 1.0h : 0.0h;
-                o.cs = TransformWorldToHClip(o.ws);
+                o.cs = TransformWorldToHClip(UnderRoof(o.ws));
                 // Read here, not for every pixel: the wet line is smooth.
                 float2 way = TransformObjectToWorldDir(v.pos).xz;
                 float x = frac(atan2(way.y, way.x + 1e-5) / 6.2831853) * 64.0 - 0.5, f = x - floor(x);

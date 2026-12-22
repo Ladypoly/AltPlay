@@ -18,7 +18,7 @@ Shader "QuestWater/World/Spray"
             #pragma multi_compile_fragment _ _FOVEATED_RENDERING_NON_UNIFORM_RASTER
             #include "../QuestLook.hlsl"
             TEXTURE2D(_QWSurf);
-            float _QWBoardPace, _QWBoardTurn; // metres a second ahead, radians a second to the right: smoothed, set by the graph "Board leans"
+            float _QWBoardPace, _QWBoardTurn, _QWBoardLands; // metres a second ahead, radians a second to the right: smoothed, set by the graph "Board leans"
             struct Attributes { float3 pos : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Varyings { float4 cs : SV_POSITION; half3 colour : TEXCOORD0; UNITY_VERTEX_OUTPUT_STEREO };
             Varyings Vert(Attributes v)
@@ -29,7 +29,7 @@ Shader "QuestWater/World/Spray"
                 float3 board = TransformObjectToWorld(float3(0, 0, 0));
                 float2 uv = board.xz / 72.0 + 0.5;
                 bool wet = any(abs(uv - 0.5) > 0.49) || SAMPLE_TEXTURE2D_LOD(_QWSurf, sampler_LinearClamp, uv, 0).y > 0.04;
-                float pace = min(_QWBoardPace, 12.0), strong = saturate((pace - 1.5) / 4.0);
+                float pace = clamp(_QWBoardPace, 0.0, 12.0) + 5.0 * _QWBoardLands, strong = saturate((pace - 1.5) / 4.0); // it throws up more when it comes down from a jump
                 float n = floor(v.pos.z + 0.5), life = 0.45 + 0.35 * frac(n * 0.3819), clock = fmod(_Time.y, 1800.0) / life + n * 0.6180340, age = life * frac(clock);
                 float3 r = frac((n + 17.0 * fmod(floor(clock), 64.0)) * float3(0.754878, 0.569840, 0.362437));
                 float side = fmod(n, 2.0) < 0.5 ? -1.0 : 1.0, most, size = lerp(0.010, 0.030, frac(n * 0.277) * frac(n * 0.277));

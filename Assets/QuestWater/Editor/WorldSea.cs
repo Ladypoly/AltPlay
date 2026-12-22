@@ -242,6 +242,7 @@ namespace QuestWater.EditorTools
 
             var update = Add(g, new Update(), -900, 0);
             var glide = Towards(g, Kept(g, "now", -900, 160), -400, 160);
+            ControlInput begins = null;
             if (!auto) Kept(g, "target", -900, 260).ConnectToValid(glide.inputParameters[1]);
             else
             {
@@ -252,17 +253,20 @@ namespace QuestWater.EditorTools
                 if (name == "Weather") now_ = Do(g, typeof(Mathf), "Lerp", -1000, 1000, now_, 4f, Do(g, typeof(Mathf), "Round", -1200, 1200, Global(g, "_QWNight", -1400, 1200)));
                 var nearest = Keep(g, "target", Do(g, typeof(Mathf), "Round", -800, 1000, now_), -600, -100);
                 var runs = Ask(g, Global(g, "_QWAuto", -900, 800), true, 0.5f, -800, 0);
-                update.trigger.ConnectToValid(runs.enter);
+                begins = runs.enter;
                 runs.ifTrue.ConnectToValid(nearest.assign);
                 nearest.assigned.ConnectToValid(glide.enter);
                 runs.ifFalse.ConnectToValid(glide.enter);
             }
+            // Where it should be it rests.
+            var goes = Beyond(g, Do(g, typeof(Mathf), "Abs", -1900, 1700, Less(g, (ValueOutput)glide.inputParameters[1].connection.source, Kept(g, "now", -2200, 1800), -2050, 1700)), 0.004f, -1750, 1700);
+            var frame = Lazy(g, "awake", update.trigger, 0.1f, name == "Weather" ? Most(g, -1650, 1700, goes, Beyond(g, KeptAs(g, "old", -1900, 1900), 0, -1750, 1900)) : goes, -1500, 0);
             var pace = Add(g, new ScalarMultiply(), -640, 360);
             Add(g, new GetMember(new Member(typeof(Time), "deltaTime")), -900, 360).value.ConnectToValid(pace.a);
             pace.b.SetDefaultValue(rate);
             pace.product.ConnectToValid(glide.inputParameters[2]);
             var now = Keep(g, "now", glide.result, -160, 0);
-            if (!auto) update.trigger.ConnectToValid(glide.enter);
+            frame.ConnectToValid(begins ?? glide.enter);
             glide.exit.ConnectToValid(now.assign);
             if (name == "Weather") return Fades(g, glide, now);
             var off = Add(g, new ScalarSubtract(), 60, 200);
@@ -423,7 +427,7 @@ namespace QuestWater.EditorTools
             ValueOutput Sun(float y) => Times(g, Do(g, typeof(Mathf), "Cos", 0, y, Turn(4, -300, y)), null, -1, 150, y); // -1 midnight, 1 noon
             ValueOutput Day(float y) => Do(g, typeof(Mathf), "Floor", 0, y, Times(g, Clock(-300, y), null, 4f / (float)Hour, -150, y));
 
-            var s = new Steps(g, Add(g, new Update(), -900, 600).trigger, 600);
+            var s = new Steps(g, Often(g, "next auto", 0.1f, -900, 600), 600);
             void Out(string name, ValueOutput value)
             {
                 var set = SetGlobal(g, "SetGlobalFloat", typeof(float), s.x, 600);
@@ -438,7 +442,7 @@ namespace QuestWater.EditorTools
             var goes = Do(g, typeof(Mathf), "Lerp", 500, 1600, -1f, Sum(g, Day(1600), -0.5f, 2.5f, 200, 1600), Do(g, typeof(Mathf), "Repeat", 300, 1750, Day(1750), 2f));
             Out("_QWAutoWeather", Sum(g, Times(g, goes, Do(g, typeof(Mathf), "InverseLerp", 400, 1400, 0f, 0.45f, Sun(1400)), 1, 700, 1500), 1, 1, 850, 1500));
             var dark = Times(g, Do(g, typeof(Mathf), "InverseLerp", 400, 2000, -0.2f, -0.6f, Sun(2000)), KeptAs(g, "target", 400, 2200), 1, 600, 2000);
-            Out("_QWNight", Do(g, typeof(Mathf), "MoveTowards", 900, 2000, Global(g, "_QWNight", 700, 2150), dark, Times(g, Of(g, typeof(Time), "deltaTime", 600, 2300), null, 0.25f, 750, 2300)));
+            Out("_QWNight", Do(g, typeof(Mathf), "MoveTowards", 900, 2000, Global(g, "_QWNight", 700, 2150), dark, 0.025f));
 
             CustomEvent Told(string what, float y) { var told = Add(g, new CustomEvent(), -900, y); told.name.SetDefaultValue(what); return told; }
             var press = Ask(g, KeptAs(g, "target", -800, -900), true, 0.5f, -500, -1000);

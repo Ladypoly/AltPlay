@@ -14,7 +14,7 @@ namespace QuestWater.EditorTools
     public static partial class WorldSetup
     {
         /// <summary>How far a thing's origin swims above the water, in metres; for all others 0.</summary>
-        static readonly Dictionary<string, float> Lift = new() { ["Beach ball"] = 0.12f, ["Red swim ring"] = 0.15f, ["Teal swim ring"] = 0.15f, ["Surfboard"] = 0.08f };
+        static readonly Dictionary<string, float> Lift = new() { ["Beach ball"] = 0.12f, ["Red swim ring"] = 0.15f, ["Teal swim ring"] = 0.15f, ["Surfboard"] = 0.08f, ["Message bottle"] = 0.05f };
 
         static Transform[] Games(Color[] sand)
         {

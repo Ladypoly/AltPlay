@@ -366,7 +366,7 @@ namespace QuestWater.EditorTools
         static ScriptGraphAsset CallGraph()
         {
             var g = new FlowGraph { title = "Gull calls", summary = "Calls now and then." };
-            Often(g, "next call", 1, -1200, 0, (60f, 170f)).ConnectToValid(Add(g, new InvokeMember(new Member(typeof(AudioSource), "Play", Type.EmptyTypes)), 0, 0).enter);
+            Often(g, "next call", 1, -1200, 0, (60f, 170f), true).ConnectToValid(Add(g, new InvokeMember(new Member(typeof(AudioSource), "Play", Type.EmptyTypes)), 0, 0).enter);
             return SaveGraph("Sound of a gull", g);
         }
 

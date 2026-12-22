@@ -21,12 +21,12 @@
 #define WATER_PAIL 21
 #define TROWEL 22
 #define TOUCH_REACH 0.95
-#define JET_LONGEST 1.7
+#define JET_LONGEST 2.3 // seconds that water flies at most; Hits() and Meets() in WorldToys.cs know it as well
 #define JET_GLOBALS(i) float _QWJet##i##X, _QWJet##i##Y, _QWJet##i##Z, _QWJet##i##A, _QWJet##i##U, _QWJet##i##B, _QWJet##i##H;
 #define JET_FROM(i) float4(_QWJet##i##X, _QWJet##i##Y, _QWJet##i##Z, _QWJet##i##H)
 #define JET_WAY(i) float3(_QWJet##i##A, _QWJet##i##U, _QWJet##i##B)
 #define EACH_JET(of) of(0), of(1), of(2), of(3), of(4), of(5)
-#define JET_SPEED(pressure) (2.0 + 7.0 * (pressure))
+#define JET_SPEED(pressure) (3.0 + 8.0 * (pressure))
 
 // Which of them are near a tile: eight to a channel, as a Quest reads these numbers at 16 bits and more would not fit.
 float4 PackNear(uint near) { return float4(near & 255u, (near >> 8) & 255u, (near >> 16) & 255u, near >> 24); }

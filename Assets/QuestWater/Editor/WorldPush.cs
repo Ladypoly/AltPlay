@@ -48,6 +48,7 @@ namespace QuestWater.EditorTools
             var moment = new GameObject("Force of the waves");
             Run(moment, MomentGraph());
             Vars(moment).Set("rate", 1f);
+            Vars(moment).Set("turns", WavesInHour[0]);
 
             var player = new GameObject("Waves push this player");
             Run(player, BeltGraph());
@@ -75,11 +76,12 @@ namespace QuestWater.EditorTools
             var drift = DriftGraph();
             foreach (var loose in UnityEngine.Object.FindObjectsByType<BS.BSSyncedObject>(FindObjectsSortMode.None))
             {
-                if (!loose.GetComponent<Rigidbody>() || loose.name.StartsWith("Sling")) continue;
+                if (!loose.GetComponent<Rigidbody>() || loose.name.StartsWith("Sling") || loose.name.StartsWith("Ice sled")) continue;
                 Run(loose.gameObject, drift);
                 var kept = loose.GetComponent<Variables>().declarations;
                 kept.Set("lift", Lift.TryGetValue(loose.name, out float lift) ? lift : 0f);
-                kept.Set("next drift", 0f);
+                kept.Set("rest", Tick);
+                foreach (string name in new[] { "rises", "level", "level at" }) kept.Set(name, 0f);
                 kept.Set("loose", 1f); // 0: someone surfs on it, and the water no longer carries it along
                 // What can be ridden goes out on the open sea, see SwellGraph.
                 foreach (string name in new[] { "_QWSwellOpen", "_QWSwellUnder", "_QWSwellSlope", "next swell" }) kept.Set(name, 0f);
@@ -119,14 +121,26 @@ namespace QuestWater.EditorTools
         static ValueOutput Global(FlowGraph g, string name, float x, float y) => Do(g, typeof(Shader), "GetGlobalFloat", x, y, name);
         static ValueOutput Picture(FlowGraph g, Texture2D flow, float x, float y) => Add(g, new Literal(typeof(Texture2D), flow), x, y).output;
 
-        /// <summary>About every so many seconds. It asks in each frame, as the tools do, so it goes on after the app has put its object away and back.</summary>
-        static ControlOutput Often(FlowGraph g, string next, float seconds, float x, float y, (float, float)? between = null)
+        /// <summary>
+        /// About every so many seconds. It goes on after the app has put its object away and back. The clock is a node of its own, as it runs in every
+        /// frame. kept: the time comes from the variable instead, which others may set as well. slower: seconds until the next time, read each time.
+        /// </summary>
+        static ControlOutput Often(FlowGraph g, string next, float seconds, float x, float y, (float, float)? between = null, bool kept = false, ValueOutput slower = null)
         {
             var (least, most) = between ?? (0.92f * seconds, 1.08f * seconds);
+            ValueOutput Any(float at) => Do(g, typeof(UnityEngine.Random), "Range", at, y + 360, least, most);
+            var update = Add(g, new Update(), x, y).trigger;
+            if (!kept)
+            {
+                var clock = Add(g, new Cooldown(), x + 200, y);
+                (slower ?? Any(x)).ConnectToValid(clock.duration);
+                update.ConnectToValid(clock.enter);
+                return clock.exitReady;
+            }
             ValueOutput Now(float at) => Of(g, typeof(Time), "time", at, y + 260);
             var due = Ask(g, Now(x - 100), true, KeptAs(g, next, x - 100, y + 360), x + 200, y);
-            Add(g, new Update(), x, y).trigger.ConnectToValid(due.enter);
-            var keep = Keep(g, next, Plus(g, Now(x + 300), Do(g, typeof(UnityEngine.Random), "Range", x + 300, y + 360, least, most), x + 450, y + 260), x + 600, y);
+            update.ConnectToValid(due.enter);
+            var keep = Keep(g, next, Plus(g, Now(x + 300), Any(x + 300), x + 450, y + 260), x + 600, y);
             due.ifTrue.ConnectToValid(keep.assign);
             return keep.assigned;
         }
@@ -142,7 +156,8 @@ namespace QuestWater.EditorTools
         static ScriptGraphAsset MomentGraph()
         {
             var g = new FlowGraph { title = "Force of the waves", summary = "Where in its turn the wave is now." };
-            var s = new Steps(g, Add(g, new Update(), -900, 600).trigger, 0);
+            // What only the sea board and the weather change, ten times a second.
+            var s = new Steps(g, Often(g, "next moment", 0.1f, -1500, 600), 0);
             ValueOutput Step(float y) => Do(g, typeof(Mathf), "Clamp", -700, y, Do(g, typeof(Mathf), "Round", -850, y, Global(g, "_QWSetPeriod", -1000, y)), -2f, 2f);
             void Tell(string name, ValueOutput value)
             {
@@ -152,7 +167,9 @@ namespace QuestWater.EditorTools
                 s.Next(set.enter, set.exit);
             }
             var turns = Do(g, typeof(Mathf), "Round", 900, 1000, Curve(g, Step(1000), WavesInHour, -500, 1000));
-            Tell("_QWWaveNow", Do(g, typeof(Mathf), "Repeat", 1300, 1000, Times(g, Times(g, Global(g, "_QWClock", 900, 1150), turns, 1, 1050, 1000), null, 1 / (float)Hour, 1200, 1000), 1f));
+            Tell("_QWHigh", HighNow(g, s.x - 1500, 500));
+            var turned = Keep(g, "turns", turns, s.x, 600);
+            s.Next(turned.assign, turned.assigned);
             Tell("_QWWaveA", Curve(g, Step(1400), RoundA, -500, 1400));
             Tell("_QWWaveB", Curve(g, Step(1700), RoundB, -500, 1700));
             Tell("_QWWaveC", Curve(g, Step(2000), RoundC, -500, 2000));
@@ -164,6 +181,10 @@ namespace QuestWater.EditorTools
             // Its turn at the rim, and how much longer than by the clock it is under way from there, over the last few seconds.
             var bends = Plus(g, Global(g, "_QWWaveB", 2600, 3400), Times(g, Global(g, "_QWWaveC", 2600, 3500), null, -1.5f, 2750, 3500), 2900, 3400);
             Tell("_QWWaveRim", Plus(g, Global(g, "_QWWaveA", 2900, 3300), Times(g, bends, null, -1.5f, 3050, 3400), 3200, 3300));
+            // And in every frame.
+            s = new Steps(g, Add(g, new Update(), 3300, -600).trigger, 3600);
+            Tell("_QWWaveNow", Do(g, typeof(Mathf), "Repeat", 3500, -400, Times(g, Times(g, Global(g, "_QWClock", 3100, -300), KeptAs(g, "turns", 3100, -200), 1, 3250, -400), null, 1 / (float)Hour, 3400, -400), 1f));
+            s.x += 600;
             ValueOutput Frame(float x, float y) => Do(g, typeof(Mathf), "Max", x + 150, y, Of(g, typeof(Time), "deltaTime", x, y), 0.001f);
             ValueOutput Ratio(object over, ValueOutput under, float x, float y)
             {
@@ -196,8 +217,9 @@ namespace QuestWater.EditorTools
             return Plus(g, Global(g, "_QWWaveNow", x, y), Plus(g, up, Times(g, Less(g, up, Global(g, "_QWWaveRim", x + 800, y + 300), x + 1000, y + 300), Global(g, "_QWWaveLag", x + 800, y + 400), 1, x + 1100, y + 300), x + 1200, y), x + 1300, y);
         }
 
-        /// <summary>How high the waves are set: 1 is the sea as it was made. The same as SEA_WAVES in SeaSet.hlsl.</summary>
-        static ValueOutput High(FlowGraph g, float x, float y)
+        /// <summary>How high the waves are set: 1 is the sea as it was made. The same as SEA_WAVES in SeaSet.hlsl; worked out in Wave moment for all.</summary>
+        static ValueOutput High(FlowGraph g, float x, float y) => Global(g, "_QWHigh", x, y);
+        static ValueOutput HighNow(FlowGraph g, float x, float y)
         {
             var more = Do(g, typeof(Mathf), "Max", x + 150, y + 80, Global(g, "_QWSetWaves", x, y + 80), 0f);
             var set = Plus(g, Sum(g, Global(g, "_QWSetWaves", x, y), 0.25f, 1, x + 200, y), Times(g, more, null, 0.25f, x + 250, y + 80), x + 380, y);
@@ -279,8 +301,13 @@ namespace QuestWater.EditorTools
             // Turns since the front was here, from a little before it.
             var later = Times(g, Do(g, typeof(Mathf), "Max", 1800, 6400, Sum(g, Global(g, "_QWSetWaves", 1500, 6400), 1, -4, 1650, 6400), 0f), null, FrontLater, 1950, 6400);
             var since = Keep(g, "since", Sum(g, Do(g, typeof(Mathf), "Repeat", 2300, 5800, Sum(g, Less(g, Turn(g, PlayerAxis(g, "z", 600, 5800), 800, 5800), later, 2100, 5800), 1, 0.1f - FrontTurn, 2200, 5800), 1f), 1, -0.1f, 2450, 5800), s.x, 4600);
-            s.Next(since.assign, since.assigned);
-            dry.assigned.ConnectToValid(since.assign);
+            s.last = since.assigned;
+            // On dry land, with the last push over and the steps as they should be, there is nothing to do.
+            var idle = Ask(g, Most(g, 600, 3900, Beyond(g, KeptAs(g, "deep", 300, 3900), 0.079f, 500, 3900), Beyond(g, Do(g, typeof(Mathf), "Abs", 400, 4000, KeptAs(g, "wish", 200, 4000)), 0.001f, 500, 4000),
+                Beyond(g, KeptAs(g, "walk", 300, 4100), LandSpeed - 0.11f, 500, 4100, -1000)), true, 0.5f, 1000, 4300);
+            deep.assigned.ConnectToValid(idle.enter);
+            dry.assigned.ConnectToValid(idle.enter);
+            idle.ifTrue.ConnectToValid(since.assign);
             s.x += 1500;
             ValueOutput Ramp(float from, float to, float x, float y) => Do(g, typeof(Mathf), "SmoothStep", x + 200, y, 0f, 1f, Do(g, typeof(Mathf), "InverseLerp", x, y, from, to, KeptAs(g, "since", x - 200, y)));
             var shape = Plus(g, Times(g, Ramp(-0.07f, 0.04f, s.x - 1400, 4900), Ramp(0.38f, 0.04f, s.x - 1400, 5100), 1, s.x - 1000, 4900),
@@ -311,7 +338,12 @@ namespace QuestWater.EditorTools
             }
 
             // ---- the belt
-            s = new Steps(g, Add(g, new FixedUpdate(), -900, 600).trigger, 0);
+            s = new Steps(g, Add(g, new FixedUpdate(), -1800, 600).trigger, -1300);
+            var runs = Ask(g, Most(g, -1500, 900, Beyond(g, Plus(g, Do(g, typeof(Mathf), "Abs", -1900, 900, KeptAs(g, "speed", -2100, 900)), Do(g, typeof(Mathf), "Abs", -1900, 1000, KeptAs(g, "wish", -2100, 1000)), -1750, 900), 0.001f, -1600, 900),
+                Sum(g, KeptAs(g, "away", -1900, 1100), -1, 1, -1700, 1100),
+                Beyond(g, Plus(g, Do(g, typeof(Mathf), "Abs", -1900, 1200, Global(g, "_QWLeanX", -2100, 1200)), Do(g, typeof(Mathf), "Abs", -1900, 1300, Global(g, "_QWLeanZ", -2100, 1300)), -1750, 1200), 0.001f, -1600, 1200)), true, 0.5f, s.x, 600);
+            s.Next(runs.enter, runs.ifTrue);
+            s.x = 0;
             Hold(s, "speed", Do(g, typeof(Mathf), "MoveTowards", -100, 900, KeptAs(g, "speed", -400, 900), KeptAs(g, "wish", -400, 1000), Times(g, Of(g, typeof(Time), "fixedDeltaTime", -500, 1100), null, 8, -300, 1100)));
             var towards = Triple(g, s.x, 600); // the middle of the island
             Sum(g, PlayerAxis(g, "x", s.x - 400, 900), -1, 0, s.x - 200, 900).ConnectToValid(towards.inputParameters[0]);
@@ -384,29 +416,48 @@ namespace QuestWater.EditorTools
                 return set;
             }
             var still = AskWhether(g, Of(g, body, "isKinematic", -500, 800), -300, 600);
-            Often(g, "next drift", Tick, -1200, 600).ConnectToValid(still.enter);
+            // What lies on land, or is moved by others, looks only now and then whether that is still so: most things do, most of the time.
+            Often(g, "next drift", Tick, -1200, 600, slower: KeptAs(g, "rest", -1300, 800)).ConnectToValid(still.enter);
+            // Under a rider it looks as often as the rider steers, in the air as well.
+            var rests = Keep(g, "rest", Do(g, typeof(Mathf), "Lerp", 600, 100, SurfTick, Do(g, typeof(UnityEngine.Random), "Range", 500, 100, 0.24f, 0.34f), KeptAs(g, "loose", 450, 250)), 700, 0);
+            still.ifTrue.ConnectToValid(rests.assign);
             var low = Ask(g, Place("y", -450, 950), false, 2f, 0, 600);
             still.ifFalse.ConnectToValid(low.enter);
             var s = new Steps(g, low.ifTrue, 600);
             var heavy = Weight(true, 300, 300);
             low.ifFalse.ConnectToValid(heavy.assign);
+            heavy.assigned.ConnectToValid(rests.assign);
             var wave = Wave(g, Place("z", 0, 1000), 300, 1000);
             // How far it is under water. The ground holds it up by itself, so nothing has to be known about that.
             var level = Do(g, typeof(Mathf), "Lerp", 2400, 1000, Level(g, wave, Place("z", 1300, 1200), 1500, 1000), KeptAs(g, "_QWSwellUnder", 2100, 1700), KeptAs(g, "_QWSwellOpen", 2100, 1800));
-            var under = Keep(g, "under", Less(g, Plus(g, level, KeptAs(g, "lift", 2300, 1300), 2500, 1000), Place("y", 2400, 1450), 2750, 1000), 2900, 600);
-            s.Next(under.assign, under.assigned);
+            level = Plus(g, level, Global(g, "_QWSurge", 2400, 1900), 2550, 1100); // the great wave's
+            // How fast the water rises under it: who rides up the face of a wave goes up with it, not through it.
+            var over = Add(g, new ScalarDivide(), 2700, 1300);
+            Less(g, level, KeptAs(g, "level", 2300, 1500), 2550, 1300).ConnectToValid(over.dividend);
+            Do(g, typeof(Mathf), "Max", 2550, 1500, Less(g, Of(g, typeof(Time), "time", 2200, 1600), KeptAs(g, "level at", 2200, 1700), 2400, 1600), 0.015f).ConnectToValid(over.divisor);
+            foreach (var (name, value) in new[] { ("rises", Do(g, typeof(Mathf), "Clamp", 2800, 1300, over.quotient, 0f, 6f)), ("level", level), ("level at", Of(g, typeof(Time), "time", 2700, 1700)),
+                ("under", Less(g, Plus(g, KeptAs(g, "level", 2300, 1200), KeptAs(g, "lift", 2300, 1300), 2500, 1000), Place("y", 2400, 1450), 2750, 1000)) })
+            {
+                var keep = Keep(g, name, value, s.x, 600);
+                s.Next(keep.assign, keep.assigned);
+            }
             s.x = 3200;
             var wet = Ask(g, KeptAs(g, "under", s.x - 300, 900), true, -0.06f, s.x, 600);
             s.Next(wet.enter, wet.ifTrue);
             wet.ifFalse.ConnectToValid(heavy.assign);
             var light = Weight(false, s.x, 600);
             s.Next(light.assign, light.assigned);
+            var swims = Keep(g, "rest", Do(g, typeof(Mathf), "Lerp", s.x - 200, 800, SurfTick, Tick, KeptAs(g, "loose", s.x - 400, 800)), s.x, 600);
+            s.Next(swims.assign, swims.assigned);
             s.x += 1300;
             ValueOutput Towards(ValueOutput wish, string axis, float part, float y) => Times(g, wish == null ? Speed(axis, s.x - 600, y + 150) : Less(g, wish, Speed(axis, s.x - 600, y + 150), s.x - 200, y), null, wish == null ? -part : part, s.x - 50, y);
             var push = Triple(g, s.x + 200, 600);
             Times(g, Towards(null, "x", 0.12f, 1000), KeptAs(g, "loose", s.x - 50, 1150), 1, s.x + 80, 1000).ConnectToValid(push.inputParameters[0]);
             // Its middle stays a little under the surface.
-            Towards(Do(g, typeof(Mathf), "Clamp", s.x - 300, 1400, Sum(g, KeptAs(g, "under", s.x - 600, 1400), 4, -0.12f, s.x - 450, 1400), -1.5f, 1.5f), "y", 0.35f, 1400).ConnectToValid(push.inputParameters[1]);
+            // Under a rider it is pulled down no harder than it would fall: over the top of a wave a fast one takes off.
+            Do(g, typeof(Mathf), "Max", s.x + 100, 1400, Towards(Plus(g, Do(g, typeof(Mathf), "Clamp", s.x - 300, 1400, Sum(g, KeptAs(g, "under", s.x - 600, 1400), 4, -0.12f, s.x - 450, 1400), -1.5f, 1.5f),
+                Times(g, KeptAs(g, "rises", s.x - 600, 1550), Sum(g, KeptAs(g, "loose", s.x - 600, 1650), -1, 1, s.x - 450, 1650), 1, s.x - 350, 1550), s.x - 250, 1450), "y", 0.35f, 1400),
+                Sum(g, KeptAs(g, "loose", s.x - 100, 1700), -50, -9.8f * SurfTick, s.x + 50, 1700)).ConnectToValid(push.inputParameters[1]);
             Times(g, Towards(Rush(g, wave, Place("z", s.x - 1500, 1900), s.x - 1300, 1800), "z", 0.3f, 1800), KeptAs(g, "loose", s.x - 50, 1950), 1, s.x + 80, 1800).ConnectToValid(push.inputParameters[2]);
             s.Next(push.enter, push.exit);
             s.x += 200;
@@ -421,6 +472,41 @@ namespace QuestWater.EditorTools
             s.Next(rights.enter, rights.exit);
             var turn = Call(g, body, "AddTorque", s.x, 600, null, Do(g, typeof(Vector3), "Cross", s.x - 150, 1100, Of(g, typeof(Transform), "up", s.x - 350, 1100), rights.result), ForceMode.VelocityChange);
             s.Next(turn.enter, turn.exit);
+            // A jet of water hits it: it goes to whoever squirts, if nobody holds it, and flies.
+            var hit = Add(g, new CustomEvent { argumentCount = 1 }, -500, 3000);
+            hit.name.SetDefaultValue("squirted");
+            var held = AskWhether(g, Add(g, new HolderId(), -400, 3200).isHeld, -200, 3000);
+            hit.trigger.ConnectToValid(held.enter);
+            var theirs = AskWhether(g, Of(g, body, "isKinematic", -100, 3200), 100, 3000);
+            held.ifFalse.ConnectToValid(theirs.enter);
+            theirs.ifTrue.ConnectToValid(Add(g, new InvokeMember(new Member(typeof(BS.BSSyncedObject), "_TakeOwnership", Type.EmptyTypes)), 400, 2900).enter);
+            theirs.ifFalse.ConnectToValid(Call(g, body, "AddForce", 400, 3200, null, hit.argumentPorts[0], ForceMode.Impulse).enter);
+            // The great wave takes along what is not held, and whoever has it brings it home afterwards, if it lies far away.
+            foreach (var (what, y) in new[] { ("flung", 4200f), ("home", 5200f) })
+            {
+                var told = Add(g, new CustomEvent { argumentCount = 1 }, -500, y);
+                told.name.SetDefaultValue(what);
+                var kept_ = AskWhether(g, Add(g, new HolderId(), -400, y + 200).isHeld, -200, y);
+                told.trigger.ConnectToValid(kept_.enter);
+                var others = AskWhether(g, Of(g, body, "isKinematic", -100, y + 200), 100, y);
+                kept_.ifFalse.ConnectToValid(others.enter);
+                if (what == "flung")
+                {
+                    // Heavy things less, and none like the other.
+                    var fling = Do(g, typeof(Vector3), "op_Multiply", 300, y + 300, Do(g, typeof(Vector3), "op_Addition", 150, y + 300, told.argumentPorts[0], Of(g, typeof(UnityEngine.Random), "insideUnitSphere", 0, y + 500)), Do(g, typeof(UnityEngine.Random), "Range", 150, y + 500, 0.5f, 1.2f));
+                    others.ifFalse.ConnectToValid(Call(g, body, "AddForce", 500, y, null, fling, ForceMode.VelocityChange).enter);
+                    continue;
+                }
+                var far = Ask(g, Do(g, typeof(Vector3), "Distance", 250, y + 300, Of(g, typeof(Transform), "position", 100, y + 300), Kept(g, "home", 100, y + 400)), true, 14f, 400, y);
+                others.ifFalse.ConnectToValid(far.enter);
+                var r = new Steps(g, far.ifTrue, 700);
+                foreach (var (member, value) in new[] { ("linearVelocity", (object)Vector3.zero), ("angularVelocity", Vector3.zero), ("position", Kept(g, "home", 900, y + 400)), ("rotation", Kept(g, "home turn", 900, y + 500)) })
+                {
+                    var set = Add(g, new SetMember(new Member(body, member)), r.x, y);
+                    if (value is ValueOutput o) o.ConnectToValid(set.input); else set.valueInputs[set.input.key].SetDefaultValue(value);
+                    r.Next(set.assign, set.assigned);
+                }
+            }
             return SaveGraph("Drifts in the waves", g);
         }
     }

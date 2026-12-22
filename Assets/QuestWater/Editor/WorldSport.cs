@@ -98,7 +98,7 @@ namespace QuestWater.EditorTools
             kept.Set("left", GameObject.Find("Left hand").transform);
             kept.Set("right", GameObject.Find("Right hand").transform);
             kept.Set("ready", 0f);
-            foreach (var (name, value) in new[] { ("until", -9f), ("claim", 0f), ("side", 1f), ("steer", -9f), ("hit at", -9f), ("age", 99f), ("mine", 0f), ("shown", 0f), ("who", 0f), ("n0", 0f), ("n1", 0f), ("n2", 0f) }) kept.Set(name, value);
+            foreach (var (name, value) in new[] { ("until", -9f), ("awake", 1f), ("claim", 0f), ("side", 1f), ("steer", -9f), ("hit at", -9f), ("age", 99f), ("mine", 0f), ("shown", 0f), ("who", 0f), ("n0", 0f), ("n1", 0f), ("n2", 0f) }) kept.Set(name, value);
             foreach (string name in new[] { "aim", "from", "off" }) kept.Set(name, Vector3.zero);
             kept.Set("text", "");
             var real = ball.transform.Find("Look").GetComponent<MeshRenderer>();
@@ -192,7 +192,9 @@ namespace QuestWater.EditorTools
             }
 
             var held = AskWhether(g, Add(g, new HolderId(), -2000, 200).isHeld, -1800, 0);
-            Add(g, new Update(), -2000, 0).trigger.ConnectToValid(held.enter);
+            // It rests while nobody plays: this player far from it, and it not on its way.
+            Lazy(g, "awake", Add(g, new Update(), -2900, 0).trigger, 0.15f, Most(g, -2800, 300, Within(g, Spot(-3300, 300), 12, -3000, 300), KeptAs(g, "shown", -3000, 500),
+                Beyond(g, Less(g, KeptAs(g, "until", -3300, 600), Now(-3300, 700), -3150, 600), 0, -3000, 600)), -2600, 0).ConnectToValid(held.enter);
             {
                 var carried = new Steps(g, held.ifTrue, -1400);
                 var rest = Later("ready", 0.35f, carried.x, -2500); // so letting go of it is not yet a hit
@@ -416,7 +418,7 @@ namespace QuestWater.EditorTools
             // ---- whoever is near gets the ball, to play it without a wait; but not in its flight: every change of hands shows
             {
                 var his = AskWhether(g, Kinematic(-1800, 14200), -1600, 14000);
-                Add(g, new Update(), -2000, 14000).trigger.ConnectToValid(his.enter);
+                Awake(g, new Update(), -2300, 14000).ConnectToValid(his.enter);
                 var free = AskWhether(g, Add(g, new HolderId(), -1500, 14200).isHeld, -1300, 14000);
                 his.ifTrue.ConnectToValid(free.enter);
                 var flies = Ask(g, Now(-1200, 14200), false, KeptAs(g, "until", -1200, 14300), -1000, 14000);

@@ -60,8 +60,10 @@ def atlas():
 FILES = {"Round beach bar": "RoundBar", "Sea sign": "SeaSign", "Tool board": "ToolBoard", "Bench": "Bench", "Hammock": "Hammock", "Jetty": "Jetty",
          "Net": "Net", "Can stall": "CanStall", "Throwing table": "ThrowingTable", "Ring pegs": "RingPegs", "Driftwood": "Driftwood", "Campfire": "Campfire", "Gun rack": "GunRack", "Great island": "GreatIsland"}
 BY_HAND = {"Shovel_new": "Shovel"}  # takes the place of the generator's
-SMALL = ["Button plus", "Button minus", "Button reset", "Button glow", "Button glow wide", "Stick", "Sand pail", "Water pail", "Trowel", "Water wand", "Rake", "Castle mould", "Round mould", "Wall mould", "Gate mould", "Pistol orange", "Pistol green", "Pistol pink", "Soaker orange", "Soaker green", "Soaker pink", "Sling pouch", "Staff", "Shore",
-         "Beach ball", "Swim ring", "Swim ring teal", "Surfboard", "Coconut", "Can", "Can teal", "Throwing ring", "Dune grass", "Dune plant", "Shell", "Starfish", "Far island", "Far island low"]
+SMALL = ["Chest", "Chest lid", "Gold", "Bottle", "Frost grip", "Frost shards", "Ice floe", "Button plus", "Button minus", "Button reset", "Button glow", "Button glow wide", "Stick", "Sand pail", "Water pail", "Trowel", "Water wand", "Rake", "Castle mould", "Round mould", "Wall mould", "Gate mould", "Pistol orange", "Pistol green", "Pistol pink", "Soaker orange", "Soaker green", "Soaker pink", "Sling pouch", "Staff", "Shore",
+         "Beach ball", "Swim ring", "Swim ring teal", "Surfboard", "Coconut", "Can", "Can teal", "Throwing ring", "Dune grass", "Dune plant", "Shell", "Starfish", "Far island", "Far island low",
+         "Reef staghorn", "Reef table", "Reef brain", "Reef sponge", "Reef fan", "Reef kelp", "Reef grass", "Reef anemone", "Reef clam", "Reef lid", "Reef pearl", "Reef boulder", "Reef boulder two", "Reef arch",
+         "Reef butterfly fish", "Reef slim fish", "Reef turtle", "Reef manta", "Reef marker"]
 def export_all():
     """Everything the world uses. Level 1 is the simple version for further away; small things have only one."""
     out = {file: export(name, file) for name, file in FILES.items()}

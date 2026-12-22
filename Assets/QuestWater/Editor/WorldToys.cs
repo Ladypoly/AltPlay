@@ -15,7 +15,7 @@ namespace QuestWater.EditorTools
     public static partial class WorldSetup
     {
         const string JetWord = "beachjet", CupWord = "beachcup";
-        const int JetDrops = 160;
+        const int JetDrops = 208; // of each gun, SLOTS in JetWorld.shader
 
         static VariableDeclarations Vars(GameObject o) => (o.GetComponent<Variables>() ?? o.AddComponent<Variables>()).declarations;
 
@@ -126,6 +126,12 @@ namespace QuestWater.EditorTools
             }
             var s = new Steps(g, Often(g, "next fill", tick, -1500, -600), 300);
             var up = Over(Of(g, typeof(Vector3), "y", -700, -200, Of(g, typeof(Transform), "up", -900, -200)), 0.7f, -500, -200);
+            // Standing there with nothing over it, or empty: nothing changes.
+            ValueOutput Aside(string tool, float y) => Do(g, typeof(Mathf), "Abs", -600, y, Less(g, Global(g, tool + "X", -1200, y), Here("x", -1300, y + 100), -900, y));
+            var works = Ask(g, Most(g, 0, -1500, Beyond(g, Do(g, typeof(Mathf), "Min", -400, -1500, Aside("_QWTool2", -1500), Aside("_QWTool0", -1300)), 0.5f, -200, -1500, -1000),
+                Times(g, Sum(g, up, -1, 1, -200, -1200), Sum(g, KeptAs(g, "full", -400, -1000), 1000, 0, -200, -1000), 1, 0, -1200)), true, 0.5f, 300, -900);
+            s.Next(works.enter, works.ifTrue);
+            s.x += 300;
             var pail = Times(g, Above("_QWTool2", 400), Sum(g, Over(Global(g, "_QWTool2U", -400, 1300), 0.2f, -250, 1300), -1, 1, 0, 1300), tick / 1.5f, 150, 400);
             var slid = Over(Do(g, typeof(Mathf), "Abs", -300, 2600, Less(g, Of(g, typeof(Time), "time", -700, 2600), Global(g, "_QWShovelSlid", -700, 2700), -500, 2600)), 0.25f, -150, 2600);
             var blade = Times(g, Above("_QWTool0", 1600), Sum(g, slid, -1, 1, 0, 2600), tick / 2, 150, 1600);
@@ -200,13 +206,15 @@ namespace QuestWater.EditorTools
                     Run(tip, JetGraph(number, big ? 1.45f : 1));
                     var kept = Vars(tip);
                     kept.Set("gun", gun.gameObject);
-                    foreach (string name in new[] { "press", "theirs", "next word", "when", "next hit" }) kept.Set(name, 0f);
+                    foreach (string name in new[] { "press", "blow", "seen", "theirs", "next word", "when", "next hit" }) kept.Set(name, 0f);
+                    kept.Set("charge", 1f);
                     kept.Set("splash", wet.GetComponent<AudioSource>());
                     number++;
                 }
 
             var stream = MaterialAt("Jet", "QuestWater/World/Jet");
             stream.SetTexture("_Touch", AssetDatabase.LoadAssetAtPath<Texture>(Folder + "/Touch.asset"));
+            stream.SetTexture("_Jets", AssetDatabase.LoadAssetAtPath<Texture>(Folder + "/Jets.asset"));
             EditorUtility.SetDirty(stream);
             int all = JetDrops * number;
             corners = new[] { new Vector3(0, -1), new Vector3(-1, 0), new Vector3(0, 1), new Vector3(1, 0) };
@@ -243,7 +251,8 @@ namespace QuestWater.EditorTools
         static ScriptGraphAsset PointGraph(string title, string name, string side, string lift, bool held)
         {
             var g = new FlowGraph { title = title, summary = "Tells the beach where this is and which way it points." };
-            var last = Add(g, new Update(), -300, 0).trigger;
+            var frame = Add(g, new Update(), -900, 0).trigger;
+            var last = held ? frame : Moved(g, frame, -500, 0);
             float x = 0;
             void Say(string letter, object value)
             {
@@ -295,7 +304,9 @@ namespace QuestWater.EditorTools
             var yes = Keep(g, "holds", Plain(g, 1, -300, 100), -100, -100);
             var no = Keep(g, "holds", Plain(g, 0, -300, 400), -100, 300);
             held.ifTrue.ConnectToValid(yes.assign);
-            held.ifFalse.ConnectToValid(no.assign);
+            var let = Ask(g, KeptAs(g, "holds", -450, 500), true, 0.5f, -250, 300); // let go of just now, else there is nothing to do
+            held.ifFalse.ConnectToValid(let.enter);
+            let.ifTrue.ConnectToValid(no.assign);
             var both = Keep(g, "mine", Plain(g, 0, 100, 200), 300, 0);
             yes.assigned.ConnectToValid(both.assign);
             no.assigned.ConnectToValid(both.assign);
@@ -328,18 +339,30 @@ namespace QuestWater.EditorTools
                 Less(g, Do(g, typeof(Mathf), "Ceil", at - 300, 600, Less(g, KeptAs(g, "theirs", at - 700, 600), Now(at - 700, 750), at - 500, 600)), Gun("holds", at - 400, 900), at - 200, 600)));
             var press = Keep(g, "press", Do(g, typeof(Mathf), "MoveTowards", at + 200, 200, KeptAs(g, "press", at - 100, 200), on,
                 Times(g, Of(g, typeof(Time), "deltaTime", at - 100, 800), null, 5, at + 50, 800)), at + 400, 0);
-            Add(g, new Update(), -900, 0).trigger.ConnectToValid(press.assign);
+            var used = Ask(g, Plus(g, on, KeptAs(g, "press", at - 100, 1100), at + 100, 1000), true, 0.001f, at + 200, -300);
+            Add(g, new Update(), -900, 0).trigger.ConnectToValid(used.enter);
+            used.ifTrue.ConnectToValid(press.assign);
             var s = new Steps(g, press.assigned, at + 700);
+            // It squirts hardest at first, and gathers again while it rests: short bursts go further.
+            var charge = Keep(g, "charge", Do(g, typeof(Mathf), "Clamp01", s.x - 50, 300, Plus(g, KeptAs(g, "charge", s.x - 500, 300), Less(g, Times(g, Less(g, Now(s.x - 700, 400), KeptAs(g, "seen", s.x - 700, 500), s.x - 500, 400), null, 1.2f, s.x - 350, 400),
+                Times(g, Of(g, typeof(Time), "deltaTime", s.x - 600, 600), KeptAs(g, "press", s.x - 600, 700), 2.1f, s.x - 400, 600), s.x - 250, 400), s.x - 150, 300)), s.x, 0);
+            s.Next(charge.assign, charge.assigned);
+            var seen = Keep(g, "seen", Now(s.x - 200, 300), s.x, 0);
+            s.Next(seen.assign, seen.assigned);
+            var blow = Keep(g, "blow", Times(g, KeptAs(g, "press", s.x - 400, 200), Sum(g, KeptAs(g, "charge", s.x - 400, 300), 0.4f, 0.85f, s.x - 250, 300), 1, s.x - 100, 200), s.x, 0);
+            s.Next(blow.assign, blow.assigned);
+            s.x += 400;
             var tell = SetGlobal(g, "SetGlobalFloat", typeof(float), s.x, 0);
             Give(tell, 0, $"_QWJet{number}H");
-            Times(g, KeptAs(g, "press", s.x - 300, 200), null, power, s.x - 150, 200).ConnectToValid(tell.inputParameters[1]);
+            Times(g, KeptAs(g, "blow", s.x - 300, 200), null, power, s.x - 150, 200).ConnectToValid(tell.inputParameters[1]);
             s.Next(tell.enter, tell.exit);
             var loud = Add(g, new SetMember(new Member(typeof(AudioSource), "volume")), s.x, 0);
-            Times(g, KeptAs(g, "press", s.x - 300, 200), null, 0.55f * Loud, s.x - 100, 200).ConnectToValid(loud.input);
+            Times(g, KeptAs(g, "blow", s.x - 300, 200), null, 0.55f * Loud, s.x - 100, 200).ConnectToValid(loud.input);
             s.Next(loud.assign, loud.assigned);
             var mine = Ask(g, Gun("mine", s.x - 200, 300), true, 0.5f, s.x, 0);
             s.Next(mine.enter, mine.ifTrue);
             Hits(g, mine.ifFalse, power, s.x + 300, 2600);
+            Meets(g, mine.ifTrue, power, s.x + 300, -3000);
             s.x += 200;
             var due = Ask(g, Now(s.x - 300, 300), true, KeptAs(g, "next word", s.x - 300, 400), s.x, 0);
             s.Next(due.enter, due.ifTrue);
@@ -351,6 +374,49 @@ namespace QuestWater.EditorTools
             return SaveGraph("Squirt " + number, g);
         }
 
+        /// <summary>
+        /// Ten times a second whoever squirts feels along the first part of the jet, in two straight pieces, for loose things: a can falls over,
+        /// a ball or a ring is driven along. The thing itself does what follows, see "squirted" in DriftGraph.
+        /// </summary>
+        static void Meets(FlowGraph g, ControlOutput frame, float power, float x, float y)
+        {
+            var clock = Add(g, new Cooldown(), x, y);
+            clock.duration.SetDefaultValue(0.1f);
+            frame.ConnectToValid(clock.enter);
+            var strong = Ask(g, KeptAs(g, "press", x, y + 300), true, 0.5f, x + 200, y);
+            clock.exitReady.ConnectToValid(strong.enter);
+            var on = strong.ifTrue;
+            Type v3 = typeof(Vector3);
+            x += 1800;
+            foreach (var (from, to) in new[] { (0.01f, 0.28f), (0.28f, 0.7f) })
+            {
+                ValueOutput At(float t, float h) => Do(g, v3, "op_Addition", x - 300, h, Do(g, v3, "op_Addition", x - 450, h, Of(g, typeof(Transform), "position", x - 700, h),
+                    Do(g, v3, "op_Multiply", x - 600, h + 100, Of(g, typeof(Transform), "forward", x - 1000, h + 100), Sum(g, KeptAs(g, "blow", x - 1200, h + 200), 8 * power * t, 3 * t, x - 1000, h + 200))), new Vector3(0, -4.9f * t * t, 0));
+                ValueOutput Way(float h) => Do(g, v3, "op_Subtraction", x - 150, h, At(to, h), At(from, h + 400));
+                var cast = Add(g, new InvokeMember(new Member(typeof(Physics), "SphereCast", new[] { v3, typeof(float), v3, typeof(RaycastHit).MakeByRefType(), typeof(float), typeof(int), typeof(QueryTriggerInteraction) })), x, y);
+                At(from, y + 300).ConnectToValid(cast.inputParameters[0]);
+                Give(cast, 1, 0.07f);
+                Way(y + 900).ConnectToValid(cast.inputParameters[2]);
+                Do(g, v3, "Magnitude", x - 50, y + 1900, Way(y + 1900)).ConnectToValid(cast.inputParameters[4]);
+                Give(cast, 5, Physics.DefaultRaycastLayers);
+                Give(cast, 6, QueryTriggerInteraction.Ignore);
+                on.ConnectToValid(cast.enter);
+                var hit = AskWhether(g, cast.result, x + 300, y);
+                cast.exit.ConnectToValid(hit.enter);
+                on = hit.ifFalse;
+                var body = Of(g, typeof(RaycastHit), "rigidbody", x + 400, y + 400, cast.outputParameters[3]);
+                var there = Add(g, new NullCheck(), x + 600, y + 100);
+                body.ConnectToValid(there.input);
+                hit.ifTrue.ConnectToValid(there.enter);
+                var tell = Add(g, new TriggerCustomEvent { argumentCount = 1 }, x + 900, y + 100);
+                tell.name.SetDefaultValue("squirted");
+                Of(g, typeof(Component), "gameObject", x + 700, y + 400, body).ConnectToValid(tell.target);
+                Do(g, v3, "op_Multiply", x + 750, y + 600, Do(g, v3, "Normalize", x + 600, y + 600, Way(y + 2800)), 0.45f * power).ConnectToValid(tell.arguments[0]);
+                there.ifNotNull.ConnectToValid(tell.enter);
+                x += 2600;
+            }
+        }
+
         /// <summary>Does this gun's water, as JET_SPEED of Touch.hlsl lets it fly, meet this player? Then it splashes, pushes a little, and wets the view.</summary>
         static void Hits(FlowGraph g, ControlOutput after, float power, float x, float y)
         {
@@ -359,7 +425,7 @@ namespace QuestWater.EditorTools
             ValueOutput Way(string axis, float h) => Of(g, typeof(Vector3), axis, s.x - 600, h, Of(g, typeof(Transform), "forward", s.x - 800, h));
             ValueOutput Muzzle(string axis, float h) => Of(g, typeof(Vector3), axis, s.x - 600, h, Of(g, typeof(Transform), "position", s.x - 800, h));
             ValueOutput Off(string axis, float h) => Less(g, PlayerAxis(g, axis, s.x - 600, h), Muzzle(axis, h + 150), s.x - 400, h);
-            ValueOutput Speed(float h) => Sum(g, KeptAs(g, "press", s.x - 800, h), 7 * power, 2, s.x - 600, h);
+            ValueOutput Speed(float h) => Sum(g, KeptAs(g, "blow", s.x - 800, h), 8 * power, 3, s.x - 600, h); // JET_SPEED
             ValueOutput When(float h) => KeptAs(g, "when", s.x - 800, h);
             // The same length on the level for both: how far it points there, never nothing.
             ValueOutput Level(float h) => Do(g, typeof(Mathf), "Max", s.x - 250, h, Plus(g, Times(g, Way("x", h), Way("x", h + 100), 1, s.x - 450, h), Times(g, Way("z", h + 200), Way("z", h + 300), 1, s.x - 450, h + 200), s.x - 350, h), 0.01f);
@@ -372,7 +438,7 @@ namespace QuestWater.EditorTools
             s.Next(keep.assign, keep.assigned);
             s.x += 900;
             Must(When(y + 300), true, 0.03f);
-            Must(When(y + 300), false, 1.7f);
+            Must(When(y + 300), false, 2.3f);
             // How far to the side it goes by,
             Must(Do(g, typeof(Mathf), "Abs", s.x - 150, y + 400, Less(g, Times(g, Off("x", y + 400), Way("z", y + 700), 1, s.x - 300, y + 400), Times(g, Off("z", y + 800), Way("x", y + 1100), 1, s.x - 300, y + 800), s.x - 200, y + 400)), false,
                 Times(g, Do(g, typeof(Mathf), "Sqrt", s.x - 200, y + 1300, Level(y + 1300)), null, 0.32f, s.x - 100, y + 1300));
@@ -393,9 +459,9 @@ namespace QuestWater.EditorTools
             s.x += 900;
             Shove(g, s, v =>
             {
-                Times(g, Way("x", y + 400), null, 0.9f * power, s.x - 300, y + 400).ConnectToValid(v.inputParameters[0]);
-                Give(v, 1, 0.35f);
-                Times(g, Way("z", y + 700), null, 0.9f * power, s.x - 300, y + 700).ConnectToValid(v.inputParameters[2]);
+                Times(g, Way("x", y + 400), null, 1.5f * power, s.x - 300, y + 400).ConnectToValid(v.inputParameters[0]);
+                Give(v, 1, 0f);
+                Times(g, Way("z", y + 700), null, 1.5f * power, s.x - 300, y + 700).ConnectToValid(v.inputParameters[2]);
             });
         }
 
@@ -627,7 +693,9 @@ namespace QuestWater.EditorTools
             }
 
             var held = AskWhether(g, Add(g, new HolderId(), -1000, 200).isHeld, -800, 0);
-            Add(g, new Update(), -1000, 0).trigger.ConnectToValid(held.enter);
+            // Awake in a hand, just out of it, and on its way.
+            Lazy(g, "awake", Add(g, new Update(), -1800, 0).trigger, 0.1f, Most(g, -1700, 400, Sum(g, KeptAs(g, "aimed", -2000, 400), -1, 1, -1850, 400),
+                Beyond(g, Less(g, KeptAs(g, "until", -2200, 600), Now(-2200, 700), -2000, 600), 0, -1850, 600)), -1500, 0).ConnectToValid(held.enter);
             var gone = Keep(g, "let go", Now(-600, -400), -400, -500);
             held.ifTrue.ConnectToValid(gone.assign);
             gone.assigned.ConnectToValid(Keep(g, "aimed", Plain(g, 0, -250, -400), -100, -500).assign);

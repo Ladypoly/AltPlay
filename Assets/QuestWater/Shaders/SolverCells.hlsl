@@ -104,6 +104,26 @@ float4 ContinuityCell(int2 i)
     // Sand above the sea drinks what stands on it, 2 mm a second: without this a thin film ran down the beach for ever.
     s.x = max(s.x - 0.002 * _Dt * smoothstep(0.02, 0.3, C.w - SEA_LEVEL), 0.0);
 
+#ifdef QW_WORLD
+    // The great wave passes as it is worked out, over sea and land; only then its water runs off by itself.
+    [branch] if (_QWTsunami > 0.0)
+    {
+        float2 at = CellPosition(i);
+        float age = TsunamiAge(), along = dot(at, _SwellHeading.xy), ahead = TsunamiAhead(along, age);
+        float holds = age < 0.0 ? 0.0 : (1.0 - smoothstep(4.0, 16.0, ahead)) * smoothstep(-75.0, -35.0, ahead);
+        [branch] if (holds > 0.0)
+        {
+            float chop = 0.16 * sin(1.9 * at.x + 0.7 * at.y + 2.3 * age) + 0.12 * sin(1.1 * at.y - 2.6 * at.x - 3.1 * age) + 0.09 * sin(4.3 * at.x + 3.7 * at.y + 4.0 * age);
+            float rise = TsunamiRise(along, age), deep = max(SEA_LEVEL + rise + chop * saturate(rise) * 1.6 - s.w, 0.0);
+            // On land it only comes by it; what goes back finds its own way.
+            // Its wall and crest stand as told, or water this deep and steep would break up from cell to cell.
+            float wall = smoothstep(-22.0, -9.0, ahead);
+            float f = holds * (1.0 - exp(-_Dt * lerp(deep > s.x ? 14.0 : lerp(10.0, 1.2, smoothstep(-1.0, 0.2, s.w)), 400.0, wall)));
+            s.x = lerp(s.x, deep, f);
+            s.yz = lerp(s.yz, min(0.9 * max(rise, 0.0), 5.0) * _SwellHeading.xy, f * smoothstep(-20.0, -8.0, ahead));
+        }
+    }
+#endif
     // The rim follows the swell and swallows outgoing waves.
     const float rim = 6.0;
     float2 p = CellPosition(i);
@@ -113,6 +133,9 @@ float4 ContinuityCell(int2 i)
         float q = 1.0 - e / rim;
         float f = (1.0 - exp(-_Dt * 14.0 * q * q)) * smoothstep(0.1, 0.6, -C.w);
         SeaSample w = SeaAt(p);
+#ifdef QW_WORLD
+        AddTsunami(p, w);
+#endif
         s.x = lerp(s.x, max(w.height + SEA_LEVEL - s.w, 0.0), f);
         s.yz = lerp(s.yz, w.velocity, f);
     }
@@ -148,6 +171,16 @@ void SurfaceCell(int2 i, out float4 foamOut, out float4 surfOut)
     float rise = -(FaceDepth(C, E, C.y) * C.y - FaceDepth(W, C, W.y) * W.y + FaceDepth(C, S, C.z) * C.z - FaceDepth(N, C, N.z) * N.z) / _Dx;
     float celerity = sqrt(G * max(h, 0.03));
     float breaking = smoothstep(0.10, 0.36, rise / celerity) * smoothstep(0.10, 0.34, length(slope)) * smoothstep(0.004, 0.03, h);
+#ifdef QW_WORLD
+    // The face of the great wave is water; only its lip and its foot are foam.
+    float great = 0.0;
+    if (_QWTsunami > 0.0)
+    {
+        float2 here = CellPosition(i);
+        great = h > DRY ? TsunamiFoam(dot(here, _SwellHeading.xy), TsunamiAge()) : 0.0;
+        breaking = max(0.12 * breaking, great);
+    }
+#endif
     float into = max(max(W.y, 0.0) * smoothstep(0.02, 0.10, E.w - z), max(-C.y, 0.0) * smoothstep(0.02, 0.10, W.w - z))
                + max(max(N.z, 0.0) * smoothstep(0.02, 0.10, S.w - z), max(-C.z, 0.0) * smoothstep(0.02, 0.10, N.w - z));
     float slam = smoothstep(0.45, 1.6, into) * smoothstep(0.01, 0.05, h);
@@ -165,10 +198,17 @@ void SurfaceCell(int2 i, out float4 foamOut, out float4 surfOut)
     float2 back = uv - vel * (1.0 + 0.12 * breaking) * _FrameDt / _Domain;
     float4 f = max(FoamAt(back), 0.0);
     float wetSand = FoamAt(uv).y;
+#ifdef QW_WORLD
+    // All of the flood runs fast: it would be one white sheet. The water has to show through, only the crest is white.
+    float most = _QWTsunami > 0.0 ? 0.42 + 1.1 * great : 2.0;
+    if (_QWTsunami > 0.0) { slam *= 0.35; tip *= 0.6; f.x *= exp(-0.5 * _FrameDt); }
+#else
+    const float most = 2.0;
+#endif
     f.x += (breaking * 6.0 + slam * 1.6 + tip * 0.9 + post * 2.5) * _FrameDt;
     f.z += smoothstep(0.35, 1.5, speed) * smoothstep(0.6, 0.03, h) * smoothstep(DRY, 0.01, h) * 1.1 * _FrameDt;
     float pace = lerp(2.2, 1.0, smoothstep(0.0, 0.05, h));
-    f.x = min(f.x, 2.0);
+    f.x = min(f.x, max(most, 0.97 * FoamAt(back).x));
     f.x = max(f.x * exp(-_FrameDt * pace * (0.11 + 0.45 * f.x)) - 0.012 * _FrameDt, 0.0);
     f.z = min(f.z, 1.0) * exp(-_FrameDt / lerp(1.2, 5.0, smoothstep(0.02, 0.5, h)));
 #ifdef QW_WORLD

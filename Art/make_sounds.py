@@ -78,6 +78,81 @@ def arm():
         k = 2 * np.sin(np.pi * f[i] / R); low += k * band; band += k * (n[i] - low - 0.5 * band); out[i] = band
     return up + 1.5 * out * rise + 0.4 * noise(sec, 40, 130) * np.exp(-((t - 0.6) / 0.5) ** 2)
 
+def great_wave():                                                            # comes for 27 s, is there for 8, and runs off
+    sec = 46; t = times(sec)
+    near = np.exp((np.minimum(t, 28) - 28) / 6.5)
+    after = np.where(t > 34, np.exp(-(t - 34) / 4.5), 1.0)
+    deep = noise(sec, 24, 170, 5) * wobble(sec, 0.6, 6, 0.3)
+    roar = noise(sec, 150, 2400, 4) * wobble(sec, 1.5, 12, 0.35) * near ** 1.5
+    crash = noise(sec, 300, 7000, 3) * np.exp(-np.clip(t - 28.5, 0, None) / 3.0) * (t > 27) * np.clip((t - 27) / 1.5, 0, 1)
+    return (1.3 * deep * (0.12 + 0.88 * near) + 1.1 * roar + 0.9 * crash) * after * np.clip(t / 2, 0, 1) * np.clip((sec - t) / 1.5, 0, 1)
+
+def horn():                                                                  # three blasts from the hut, before it is seen
+    sec = 9; t = times(sec); out = np.zeros(len(t))
+    for a in (0.1, 3.0, 5.9):
+        on = np.clip((t - a) / 0.25, 0, 1) * np.clip((a + 2.3 - t) / 0.5, 0, 1); f = 176 * (1 + 0.03 * np.clip((t - a) / 0.4, 0, 1))
+        ph = 2 * np.pi * np.cumsum(f) / R
+        out += on * sum(np.sin(k * ph) / k ** 0.8 for k in range(1, 9)) * (1 + 0.1 * wobble(sec, 4, 9))
+    return out
+
+def cork():                                                                  # a pull, a pop, and paper
+    x = np.zeros(int(1.1 * R)); put(x, burst(0.2, noise(0.2, 700, 2600, 3) * wobble(0.2, 40, 120), 0.15, 0.03), 0.0, 0.25)
+    t = times(0.18); put(x, np.sin(2 * np.pi * np.cumsum(420 + 900 * np.exp(-t / 0.02)) / R) * np.exp(-t / 0.03), 0.2, 1.6)
+    put(x, burst(0.7, noise(0.7, 1500, 9000, 2) * wobble(0.7, 12, 60) ** 2, 0.1, 0.25), 0.38, 0.35)
+    return x
+
+def treasure():                                                              # hinges, coins, and a small fanfare
+    x = np.zeros(int(5.2 * R)); sec = 1.3; t = times(sec)
+    put(x, burst(1.0, noise(1.0, 200, 3000, 4), 0.15, 0.35), 0.0, 0.9)
+    f = 95 + 60 * t + 25 * np.sin(9 * t); ph = np.cumsum(f) / R
+    put(x, (2 * (ph % 1) - 1) ** 3 * (0.4 + wobble(sec, 6, 25)) * np.clip(t / 0.1, 0, 1) * np.clip((sec - t) / 0.2, 0, 1), 0.7, 0.3)
+    rng = np.random.default_rng(5)
+    for k in range(46):
+        a = rng.uniform(2300, 5200); put(x, hit(0.3, ((a, 0.05, 1.0), (a * 1.51, 0.04, 0.7), (a * 2.2, 0.02, 0.4)), 0.1), 1.2 + 1.9 * rng.random() ** 1.6, 0.05 + 0.16 * rng.random())
+    for at, f, long in ((1.7, 392, 0.16), (1.88, 523.25, 0.16), (2.06, 659.25, 0.16), (2.24, 783.99, 0.42), (2.7, 659.25, 0.16), (2.88, 783.99, 1.5)):
+        n = times(long + 0.25)
+        for g in (f, f / 2):
+            put(x, sum(np.sin(2 * np.pi * g * k * n) / k ** 1.3 * np.exp(-n * k * 0.5) for k in range(1, 8)) * np.clip(n / 0.02, 0, 1) * np.clip((long + 0.25 - n) / 0.25, 0, 1), at, 0.3)
+    return x
+
+def ice():                                                                   # water that freezes under the feet: hiss, and it crackles
+    sec = 4; n = int(sec * R); x = noise(sec, 2500, 11000, 2) * wobble(sec, 3, 18, 0.55) * 0.55 + noise(sec, 250, 1300, 4) * wobble(sec, 2, 9, 0.4) * 0.4
+    rng = np.random.default_rng(8)
+    for k in range(260):
+        a = rng.uniform(1400, 6500); c = hit(0.08, ((a, 0.006, 1.0), (a * 1.63, 0.004, 0.6)), 0.3); at = rng.integers(0, n)
+        x[(at + np.arange(len(c))) % n] += c * 0.9 * rng.random() ** 2.5
+    return x
+def frost():                                                                 # and as it begins: a chime of glass, and a creak
+    x = np.zeros(int(2.2 * R)); rng = np.random.default_rng(3)
+    for k, f in enumerate((1046.5, 1318.5, 1568, 2093, 2637, 3136, 4186)):
+        put(x, hit(1.5, ((f, 0.35, 1.0), (f * 2.76, 0.16, 0.45), (f * 5.4, 0.07, 0.25)), 0.02), 0.045 * k + 0.02 * rng.random(), 0.4 - 0.03 * k)
+    put(x, burst(0.7, noise(0.7, 900, 9000, 2) * wobble(0.7, 20, 140) ** 2, 0.03, 0.16), 0.0, 1.1)
+    return x
+
+def shatter():                                                               # the crystal's end: a crack, a boom, splinters, and a shimmer that rises
+    sec = 7; x = np.zeros(int(sec * R)); rng = np.random.default_rng(21); t = times(2.4)
+    put(x, burst(0.5, noise(0.5, 900, 12000, 1), 0.002, 0.05), 0.0, 1.6)
+    put(x, np.sin(2 * np.pi * np.cumsum(38 + 90 * np.exp(-t / 0.09)) / R) * np.exp(-t / 0.55) * np.clip((2.4 - t) / 0.3, 0, 1), 0.01, 1.3)
+    for k in range(120):
+        a = rng.uniform(1800, 8200); put(x, hit(0.5, ((a, 0.07, 1.0), (a * 1.47, 0.05, 0.6), (a * 2.09, 0.03, 0.4)), 0.12), 0.01 + 1.7 * rng.random() ** 2.2, 0.10 + 0.25 * rng.random() ** 2)
+    for k in range(34):
+        f = 523.25 * 2 ** ((0, 2, 4, 7, 9)[k % 5] / 12 + k // 5 * 0.5); f = f if f < 7000 else f / 2
+        put(x, hit(1.6, ((f, 0.4, 1.0), (f * 2.76, 0.12, 0.3)), 0.0), 0.35 + 0.105 * k, 0.16)
+    put(x, burst(5.5, noise(5.5, 3000, 11000, 2) * wobble(5.5, 5, 30, 0.3), 1.2, 1.5) * np.clip((5.5 - times(5.5)) / 0.8, 0, 1), 0.2, 0.22)
+    return x
+
+def below():                                                                 # under water: a deep hum that comes and goes, the reef's crackle, bubbles far off
+    sec = 19; x = noise(sec, 45, 260, 6) * wobble(sec, 0.06, 0.3, 0.45) + 0.16 * noise(sec, 250, 900, 6) * wobble(sec, 0.1, 0.5, 0.2)
+    for _ in range(260): put(x, burst(0.03, noise(0.03, 2200, 7000), 0.0008, 0.004), rng.uniform(0, sec), 0.05 * rng.random() ** 2)
+    for a in (2.4, 6.9, 11.5, 15.8):
+        for k in range(9): put(x, drop(rng.uniform(230, 620), rng.uniform(0.05, 0.11), 0.35), a + 0.09 * k + rng.uniform(0, 0.05), rng.uniform(0.10, 0.34))
+    return x
+def pearl():                                                                 # a pearl is taken: bubbles, and three soft bells upwards
+    x = np.zeros(int(2.6 * R))
+    for k in range(10): put(x, drop(rng.uniform(420, 1100), 0.07, 0.4), 0.02 * k + rng.uniform(0, 0.03), 0.25)
+    for k, f in enumerate((587.33, 880.0, 1174.66, 1760.0)): put(x, hit(1.9, ((f, 0.5, 1.0), (f * 2.01, 0.25, 0.35), (f * 2.76, 0.10, 0.2)), 0.0), 0.08 + 0.10 * k, 0.5)
+    return x
+
 SOUNDS = {                                                                    # name: samples, peak in dB
     "Surf A": (lambda: surf(26, ((3, 1.0), (10.5, 0.7), (17, 1.1), (22.5, 0.55))), -3),
     "Surf B": (lambda: surf(35, ((2, 0.8), (9, 1.1), (15.5, 0.6), (23, 0.95), (30, 0.7))), -3),
@@ -95,8 +170,12 @@ SOUNDS = {                                                                    # 
     "Knock": (lambda: hit(0.2, ((410, 0.02, 1.0), (890, 0.012, 0.6), (1650, 0.006, 0.3)), 0.2), -4),
     "Rain": (lambda: noise(9, 900, 9000, 2) * wobble(9, 0.2, 2, 0.75) + 0.5 * bubbles(9, 1500, 900, 4200), -6),
     "Thunder": (lambda: burst(7, noise(7, 28, 260, 5), 0.05, 1.5) * wobble(7, 0.8, 5, 0.25) + 0.5 * np.roll(burst(7, noise(7, 25, 170, 5), 0.6, 1.4), int(0.9 * R)) * np.clip(times(7) - 0.9, 0, 1) * np.clip((7 - times(7)) / 0.5, 0, 1), -2),
+    "Tsunami": (lambda: great_wave(), -1), "Horn": (lambda: horn(), -4),
+    "Cork": (lambda: cork(), -4), "Treasure": (lambda: treasure(), -3),
+    "Ice": (lambda: ice(), -5), "Frost": (lambda: frost(), -4), "Shatter": (lambda: shatter(), -1),
+    "Below": (lambda: below(), -6), "Pearl": (lambda: pearl(), -5),
 }
-LOOPS = {"Surf A", "Surf B", "Gulls", "Palm", "Scrape", "Sand falls", "Water pours", "Water stirs", "Rain"}
+LOOPS = {"Surf A", "Surf B", "Gulls", "Palm", "Scrape", "Sand falls", "Water pours", "Water stirs", "Rain", "Ice", "Below"}
 for name, (make, peak) in SOUNDS.items():
     x = make(); x = x - x.mean()
     x = np.tanh(x / np.percentile(np.abs(x), 99.9) * 0.9)                    # tames single peaks

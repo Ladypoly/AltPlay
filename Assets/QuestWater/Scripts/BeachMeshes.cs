@@ -22,7 +22,7 @@ namespace QuestWater
                     indices[t++] = a; indices[t++] = a + n; indices[t++] = a + 1;
                     indices[t++] = a + 1; indices[t++] = a + n; indices[t++] = a + n + 1;
                 }
-            return Build("Beach patch", vertices, indices, new Bounds(new Vector3(min.x + side / 2, 0, min.y + side / 2), new Vector3(side, 8, side)));
+            return Build("Beach patch", vertices, indices, new Bounds(new Vector3(min.x + side / 2, 0, min.y + side / 2), new Vector3(side, 28, side)));
         }
 
         /// <summary>Open sea around the square: rings that grow towards the horizon.</summary>
@@ -56,7 +56,7 @@ namespace QuestWater
                     int a = r * around + i, b = r * around + (i + 1) % around;
                     indices.AddRange(new[] { a, b, a + around, b, b + around, a + around });
                 }
-            var mesh = Build("Far sea", vertices.ToArray(), indices.ToArray(), new Bounds(Vector3.zero, new Vector3(reach * 2, 8, reach * 2)));
+            var mesh = Build("Far sea", vertices.ToArray(), indices.ToArray(), new Bounds(Vector3.zero, new Vector3(reach * 2, 28, reach * 2)));
             mesh.SetUVs(0, points);
             return mesh;
         }

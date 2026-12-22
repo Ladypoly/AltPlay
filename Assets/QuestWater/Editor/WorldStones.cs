@@ -116,7 +116,9 @@ namespace QuestWater.EditorTools
             }
             var map = new Texture2D(cell * columns, cell * rows, TextureFormat.RGBA32, false, true);
             map.SetPixels32(pixels);
-            File.WriteAllBytes(path, map.EncodeToPNG());
+            // Unchanged it is left alone: Windows may refuse to write a file that something still reads.
+            var bytes = map.EncodeToPNG();
+            if (!File.Exists(path) || !File.ReadAllBytes(path).SequenceEqual(bytes)) File.WriteAllBytes(path, bytes);
             Object.DestroyImmediate(map);
             AssetDatabase.ImportAsset(path);
             var importer = (TextureImporter)AssetImporter.GetAtPath(path);

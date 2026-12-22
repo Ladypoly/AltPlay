@@ -55,6 +55,7 @@ namespace QuestWater.EditorTools
             var ground = Put(Hut("Shore")["Hut wood 0"], $"{Folder}/Meshes/Shore.asset");
             var look = MaterialAt("Shore", "QuestWater/World/Shore");
             look.SetTexture("_PatternTex", AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "/Textures/Pattern.png"));
+            look.SetTexture("_DetailTex", AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "/Textures/Detail.png"));
             EditorUtility.SetDirty(look);
             var land = Draw(root, "Sand", ground, look);
             land.localScale = Vector3.one * size;
@@ -355,6 +356,7 @@ namespace QuestWater.EditorTools
             kept.Set("turn", pouch.rotation);
             kept.Set("had", 0f);
             kept.Set("code", 0f);
+            kept.Set("awake", 1f);
             foreach (string n in new[] { "pull x", "pull z", "pull", "flies", "flies at", "along", "aside", "lean", "front", "best", "back" }) kept.Set(n, 0f);
             foreach (string n in new[] { "want", "flies from" }) kept.Set(n, Vector3.zero);
         }
@@ -364,7 +366,7 @@ namespace QuestWater.EditorTools
         {
             var g = new FlowGraph { title = "Rubber band", summary = "Reaches from the palm to the pouch." };
             ValueOutput To(float x, float y) => Of(g, typeof(Transform), "position", x, y, Kept(g, "to", x - 200, y));
-            var s = new Steps(g, Add(g, new Update(), -300, 0).trigger, 0);
+            var s = new Steps(g, Moved(g, Add(g, new Update(), -900, 0).trigger, -500, 0, "to"), 0);
             var look = Call(g, typeof(Transform), "LookAt", s.x, 0, null, To(-200, 200));
             s.Next(look.enter, look.exit);
             var size = Triple(g, s.x, 0);
@@ -401,13 +403,20 @@ namespace QuestWater.EditorTools
         /// Ground under the feet takes a part of the push, each time another one. So a moment later, in the air, the speed is measured on the way
         /// made, and what lacks of the wanted one is added.
         /// </summary>
+        static ControlOutput Awake<T>(FlowGraph g, T frame, float x, float y) where T : Unit, IEventUnit
+        {
+            var awake = Ask(g, KeptAs(g, "awake", x, y + 200), true, 0.5f, x + 200, y);
+            ((ControlOutput)Add(g, frame, x, y).controlOutputs["trigger"]).ConnectToValid(awake.enter);
+            return awake.ifTrue;
+        }
+
         static void Corrected(FlowGraph g, float x, float y)
         {
             const float after = 0.12f;
             ValueOutput Now(float at, float by) => Of(g, typeof(Time), "time", at, by);
             ValueOutput Me(float at, float by) => Add(g, new GetLocalUserState(), at, by).userPosition;
             var flies = Ask(g, KeptAs(g, "flies", x, y + 200), true, 0.5f, x + 300, y);
-            Add(g, new Update(), x, y).trigger.ConnectToValid(flies.enter);
+            Awake(g, new Update(), x - 300, y).ConnectToValid(flies.enter);
             var due = Ask(g, Less(g, Now(x + 300, y + 400), KeptAs(g, "flies at", x + 300, y + 500), x + 450, y + 400), true, after, x + 700, y);
             flies.ifTrue.ConnectToValid(due.enter);
             var second = Ask(g, KeptAs(g, "flies", x + 800, y + 200), true, 1.5f, x + 1100, y);
@@ -495,7 +504,9 @@ namespace QuestWater.EditorTools
 
             // Let go?
             var mine = AskWhether(g, Add(g, new IsHeldByMe(), -800, 200).held, -600, 0);
-            Add(g, new Update(), -800, 0).trigger.ConnectToValid(mine.enter);
+            // It rests while it is home and nobody is near.
+            Lazy(g, "awake", Add(g, new Update(), -1700, 0).trigger, 0.15f, Most(g, -1600, 300, Within(g, Kept(g, "home", -2200, 300), 12, -1800, 300), KeptAs(g, "flies", -1900, 500), KeptAs(g, "had", -1900, 600),
+                Beyond(g, Do(g, typeof(Vector3), "Distance", -1950, 700, Kept(g, "home", -2200, 700), At(-2200, 800)), 0.015f, -1800, 700)), -1400, 0).ConnectToValid(mine.enter);
             mine.ifTrue.ConnectToValid(Keep(g, "had", Plain(g, 1, -500, -300), -300, -400).assign);
             var had = Ask(g, KeptAs(g, "had", -500, 200), true, 0.5f, -200, 0);
             mine.ifFalse.ConnectToValid(had.enter);
@@ -567,7 +578,7 @@ namespace QuestWater.EditorTools
 
             // Home again, like a spring.
             var theirs = AskWhether(g, Of(g, body, "isKinematic", -800, 4300), -600, 4100);
-            Add(g, new FixedUpdate(), -800, 4100).trigger.ConnectToValid(theirs.enter);
+            Awake(g, new FixedUpdate(), -1100, 4100).ConnectToValid(theirs.enter);
             var held = AskWhether(g, Add(g, new HolderId(), -500, 4300).isHeld, -300, 4100);
             theirs.ifFalse.ConnectToValid(held.enter);
             // Somebody leans into it: it lies at their back.
@@ -601,7 +612,7 @@ namespace QuestWater.EditorTools
             ValueOutput Rel(string axis, float x, float y) => Less(g, PlayerAxis(g, axis, x, y), Of(g, typeof(Vector3), axis, x, y + 100, Kept(g, "home", x - 200, y + 100)), x + 200, y);
             // Nothing more for whoever is far away, unless it still has to end.
             var close = Ask(g, Plus(g, Sum(g, KeptAs(g, "lean", -1300, top + 300), -100, 0, -1100, top + 300), Do(g, typeof(Vector3), "Distance", -1100, top + 500, Add(g, new GetLocalUserState(), -1300, top + 500).userPosition, Kept(g, "home", -1300, top + 600)), -900, top + 300), false, 5f, -600, top);
-            Add(g, new Update(), -900, top).trigger.ConnectToValid(close.enter);
+            Awake(g, new Update(), -1200, top).ConnectToValid(close.enter);
             var s = new Steps(g, close.ifTrue, 0);
             void Hold(string name, ValueOutput value) { var keep = Keep(g, name, value, s.x, top); s.Next(keep.assign, keep.assigned); s.x += 700; }
             s.x += 600;
@@ -1019,7 +1030,7 @@ namespace QuestWater.EditorTools
             var g = new FlowGraph { title = "Shark", summary = "Now and then it catches this player on the open sea and drags them home." };
             // Out at sea, and not flying over it?
             {
-                var s = new Steps(g, Often(g, "next look", SharkEvery, -2600, -2400), -1400);
+                var s = new Steps(g, Often(g, "next look", SharkEvery, -2600, -2400, kept: true), -1400);
                 void Must(ValueOutput a, bool above, object than) { var ask = Ask(g, a, above, than, s.x, -2400); s.Next(ask.enter, ask.ifTrue); s.x += 500; }
                 ValueOutput Off(Vector2 from) => Do(g, typeof(Vector3), "Distance", s.x - 250, -2100, Add(g, new GetLocalUserState(), s.x - 450, -2100).userPosition, new Vector3(from.x, 1, from.y));
                 var idle = AskWhether(g, Kept(g, "busy", s.x - 200, -2200), s.x, -2400);
@@ -1031,6 +1042,7 @@ namespace QuestWater.EditorTools
                 Must(Do(g, typeof(Mathf), "Max", s.x - 100, -1900, Afloat(g, s.x - 600, -2000, "_QWUnderWay"), Sum(g, Riding(g, s.x - 600, -1700), -99, 99, s.x - 300, -1700)), true, 4f);
                 foreach (var island in OtherIslands) Must(Off(island.at), true, 19f);
                 Must(Off(GreatAt), true, 42f);
+                Must(Off(ReefAt), true, ReefWide + 6); // divers are left alone
                 Must(Eyes(g, s.x - 200, -2200), false, OnLand);
                 Must(Less(g, Do(g, typeof(UnityEngine.Random), "Range", s.x - 400, -2200, 0f, 1f), Times(g, Riding(g, s.x - 400, -2000), null, SharkLikesIdlers - SharkOdds, s.x - 300, -2000), s.x - 200, -2200), false, SharkOdds);
                 s.last.ConnectToValid(Tell(g, "hunt", null, s.x, -2400).enter);
@@ -1278,7 +1290,15 @@ namespace QuestWater.EditorTools
         {
             var g = new FlowGraph { title = "Staff of Moses", summary = "Parts the sea while its trigger is held." };
             ValueOutput Now(float x, float y) => Of(g, typeof(Time), "time", x, y);
-            var s = new Steps(g, Add(g, new Update(), -900, 0).trigger, -600);
+            var holds = AskWhether(g, Add(g, new IsHeldByMe(), -2200, 300).held, -2000, 0); // each frame in a hand, else now and then
+            Add(g, new Update(), -2300, 0).trigger.ConnectToValid(holds.enter);
+            var rests = Add(g, new Cooldown(), -1800, 200);
+            rests.duration.SetDefaultValue(0.2f);
+            holds.ifFalse.ConnectToValid(rests.enter);
+            var goes = Add(g, new Sequence { outputCount = 1 }, -1500, 0);
+            holds.ifTrue.ConnectToValid(goes.enter);
+            rests.exitReady.ConnectToValid(goes.enter);
+            var s = new Steps(g, goes.multiOutputs[0], -600);
             // Where it belongs it stands by itself; taken away from there it falls like anything else.
             var moved = Add(g, new Greater { numeric = true }, s.x - 100, 1200);
             Do(g, typeof(Vector3), "Distance", s.x - 300, 1200, Of(g, typeof(Transform), "position", s.x - 500, 1200), Kept(g, "home", s.x - 500, 1300)).ConnectToValid(moved.a);
@@ -1388,7 +1408,8 @@ namespace QuestWater.EditorTools
             stop.trigger.ConnectToValid(Keep(g, "until", Now(-2500, 3200), -2300, 3000).assign);
 
             // How far open it is now.
-            var u = new Steps(g, Add(g, new Update(), -2600, 5000).trigger, -1200);
+            var u = new Steps(g, Lazy(g, "awake", Add(g, new Update(), -2600, 5000).trigger, 0.1f, Most(g, -2500, 5500, Beyond(g, KeptAs(g, "open", -2800, 5500), 0, -2650, 5500), KeptAs(g, "roars", -2800, 5600),
+                Beyond(g, Less(g, KeptAs(g, "until", -3000, 5700), Now(-3000, 5800), -2800, 5700), 0, -2650, 5700)), -2200, 5000), -1200);
             ValueOutput Held(float x, float y) => Do(g, typeof(Mathf), "Clamp01", x, y, Do(g, typeof(Mathf), "Ceil", x - 100, y, Less(g, KeptAs(g, "until", x - 400, y), Now(x - 400, y + 100), x - 200, y)));
             var open = Keep(g, "open", Do(g, typeof(Mathf), "MoveTowards", u.x - 100, 5300, KeptAs(g, "open", u.x - 300, 5200), Held(u.x - 300, 5400),
                 Times(g, Of(g, typeof(Time), "deltaTime", u.x - 400, 5600), Do(g, typeof(Mathf), "Lerp", u.x - 400, 5700, 1 / PartShuts, 1 / PartOpens, Held(u.x - 600, 5700)), 1, u.x - 250, 5600)), u.x, 5000);

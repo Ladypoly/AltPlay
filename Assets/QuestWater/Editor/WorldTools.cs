@@ -136,6 +136,7 @@ namespace QuestWater.EditorTools
 
         static ScriptGraphAsset SaveGraph(string name, FlowGraph graph)
         {
+            Trim(name, graph);
             string path = $"{Folder}/{name}.asset";
             var asset = AssetDatabase.LoadAssetAtPath<ScriptGraphAsset>(path);
             if (!asset) AssetDatabase.CreateAsset(asset = ScriptableObject.CreateInstance<ScriptGraphAsset>(), path);
@@ -166,7 +167,8 @@ namespace QuestWater.EditorTools
             list.name.SetDefaultValue("users");
             var loop = Add(g, new For(), -420, 0);
             loop.firstIndex.SetDefaultValue(0);
-            loop.lastIndex.SetDefaultValue(Bodies);
+            // As many as there are, or were a moment ago: those who went are cleared once.
+            Do(g, typeof(Mathf), "Max", -560, 500, CountOf(g, -900, 500), KeptAs(g, "were", -760, 600)).ConnectToValid(loop.lastIndex);
             loop.step.SetDefaultValue(1);
             var count = Add(g, new CountItems(), -180, 260);
             var less = Add(g, new Less { numeric = true }, 20, 160);
@@ -193,8 +195,14 @@ namespace QuestWater.EditorTools
             loop.currentIndex.ConnectToValid(user.index);
             user.item.ConnectToValid(id.target);
             id.value.ConnectToValid(place.idOrName);
-            here.ifTrue.ConnectToValid(set.enter);
+            // Asked for once, not for each of its numbers.
+            var once = Add(g, new Unity.VisualScripting.Cache(), 440, -60);
+            place.userPosition.ConnectToValid(once.input);
+            here.ifTrue.ConnectToValid(once.enter);
+            once.exit.ConnectToValid(set.enter);
             here.ifFalse.ConnectToValid(clear.enter);
+            var were = Keep(g, "were", Sum(g, CountOf(g, -200, 900), 1, 0, 0, 900), 0, 760);
+            loop.exit.ConnectToValid(were.assign);
             name.result.ConnectToValid(set.inputParameters[0]);
             name.result.ConnectToValid(clear.inputParameters[0]);
             // Put together from numbers: in the app a Vector3 wired straight into a Vector4 may not arrive.
@@ -203,13 +211,22 @@ namespace QuestWater.EditorTools
             foreach (string axis in new[] { "x", "y", "z" })
             {
                 var number = Add(g, new GetMember(new Member(typeof(Vector3), axis)), 660, 420 + 110 * n);
-                place.userPosition.ConnectToValid(number.target);
+                once.output.ConnectToValid(number.target);
                 number.value.ConnectToValid(four.inputParameters[n++]);
             }
             four.valueInputs[four.inputParameters[3].key].SetDefaultValue(0f);
             four.result.ConnectToValid(set.inputParameters[1]);
             clear.valueInputs[clear.inputParameters[1].key].SetDefaultValue(Vector4.zero);
             return SaveGraph("Players", g);
+        }
+        /// <summary>How many the list of users has that this flow keeps, no more than there are places for.</summary>
+        static ValueOutput CountOf(FlowGraph g, float x, float y)
+        {
+            var list = Add(g, new GetVariable { kind = VariableKind.Flow }, x, y);
+            list.name.SetDefaultValue("users");
+            var count = Add(g, new CountItems(), x + 100, y);
+            list.value.ConnectToValid(count.collection);
+            return Do(g, typeof(Mathf), "Min", x + 200, y, Sum(g, count.count, 1, 0, x + 150, y), (float)Bodies);
         }
 
         /// <summary>
@@ -223,7 +240,8 @@ namespace QuestWater.EditorTools
             ValueOutput place;
             if (player) place = Add(g, new GetLocalUserState(), -300, 220).userPosition;
             else place = Add(g, new GetMember(new Member(typeof(Transform), "position")), -300, 220).value;
-            var last = update.trigger;
+            // Hands and heads always move; a tool that lies there does not.
+            var last = player || name.StartsWith("_QWHand") ? update.trigger : Moved(g, update.trigger, -200, -300);
             int n = 0;
             foreach (var (letter, axis) in new[] { ("X", "x"), ("Y", "y"), ("Z", "z"), ("U", "y"), ("F", "y") })
             {
@@ -312,6 +330,12 @@ namespace QuestWater.EditorTools
             Give(tell, 0, "_QWRank");
             KeptAs(g, "rank", 2700, 200).ConnectToValid(tell.inputParameters[1]);
             done.ConnectToValid(tell.enter);
+            var crowd = SetGlobal(g, "SetGlobalFloat", typeof(float), 3200, 0);
+            Give(crowd, 0, "_QWCrowd");
+            var many = Add(g, new CountItems(), 3000, 300);
+            Kept(g, "users", 2850, 300).ConnectToValid(many.collection);
+            Sum(g, many.count, 1, 0, 3100, 300).ConnectToValid(crowd.inputParameters[1]);
+            tell.exit.ConnectToValid(crowd.enter);
             return SaveGraph("Place of this player", g);
         }
         /// <summary>A whole number as a number with a fraction, half a step up, so that 0 does not count as below.</summary>
@@ -342,7 +366,8 @@ namespace QuestWater.EditorTools
                 return put;
             }
             var mine = Ask(g, Do(g, typeof(Mathf), "Abs", -700, 300, Sum(g, Global(g, "_QWRank", -1000, 300), 1, -(i / 2 + 1), -850, 300)), false, 0.5f, -400, 0);
-            Add(g, new Update(), -900, 0).trigger.ConnectToValid(mine.enter);
+            // While there are not that many players nobody sees it.
+            Lazy(g, "awake", Add(g, new Update(), -1700, 0).trigger, 1, Beyond(g, Global(g, "_QWCrowd", -1900, 300), Mathf.Max(1, i / 2) + 0.5f, -1700, 300), -1500, 0).ConnectToValid(mine.enter);
 
             var own = AskWhether(g, Owns(-300, -300), -100, -400);
             mine.ifTrue.ConnectToValid(own.enter);
@@ -384,7 +409,9 @@ namespace QuestWater.EditorTools
 
         static void AddTouch(Texture foam)
         {
-            Run(new GameObject("Players push the water"), PlayersGraph());
+            var players = new GameObject("Players push the water");
+            Run(players, PlayersGraph());
+            Vars(players).Set("were", 0f);
             Run(new GameObject("Wet sand"), WetGraph(foam, AssetDatabase.LoadAssetAtPath<Texture>(Folder + "/Water.asset")));
             AssetDatabase.DeleteAsset(Folder + "/Touching.asset");
             Touches(new GameObject("This player pushes the water"), "_QWMe", true);
@@ -425,7 +452,10 @@ namespace QuestWater.EditorTools
             Weather();
             Sounds();
             WeatherSounds();
+            Treasure();
             Pushes();
+            Tsunami(GameObject.Find("Sea board").transform); // it takes along all that is loose
+            Reef(); // last: under water, all that is there by now is not drawn
         }
 
         static void Shape(Transform parent, string name, Mesh mesh, Vector3 position, Material material)
@@ -503,13 +533,13 @@ namespace QuestWater.EditorTools
         }
 
         /// <summary>
-        /// All that is carried is held just where the hand touches it. Only the water guns still lie in the hand in one way: they have to point ahead.
+        /// All that is carried is held just where the hand touches it. Only the water guns and the frost crystal still lie in the hand in one way: they have to point ahead.
         /// </summary>
         static void SoftGrips()
         {
             foreach (var body in UnityEngine.Object.FindObjectsByType<BSSyncedObject>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
-                bool gun = body.name.StartsWith("Pistol") || body.name.StartsWith("Soaker");
+                bool gun = body.name.StartsWith("Pistol") || body.name.StartsWith("Soaker") || body.name.StartsWith("Frost");
                 foreach (var part in body.GetComponentsInChildren<Collider>(true))
                 {
                     if (part.gameObject.layer != 20 || part.isTrigger) continue;

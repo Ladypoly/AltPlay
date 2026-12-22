@@ -104,15 +104,6 @@ namespace QuestWater.EditorTools
             Box(trowel, Vector3.zero, new Vector3(0.12f, 0.02f, 0.26f));
             Tip(trowel, Vector3.zero, "_QWTool4");
 
-            void Say(string text, float x, float y, float wide) =>
-                Label(rack, text, new Vector3(x, y, -0.0135f), new Vector2(wide, 0.17f), 0.46f, Ink, TextAlignmentOptions.Center);
-            Say("<b>SHOVEL</b>\n<b>scoop up sand, turn it over to drop it</b>", -0.58f, 1.625f, 0.96f);
-            Say("<b>STICK: draw in the sand</b>", -0.58f, 1.265f, 0.6f);
-            Say("<b>WAND: lift water, flick to throw it</b>", -0.58f, 1.045f, 0.96f);
-            Say("<b>PAILS</b>\n<b>tip over to pour sand or water</b>", 0.51f, 1.27f, 0.73f);
-            Say("<b>TROWEL</b>\n<b>draw walls</b>", 1.06f, 1.27f, 0.31f);
-
-            Say("<b>RAKE: draw lines</b>\n<b>CASTLE KIT: turn over, press on the sand</b>\n<b>STAFF OF MOSES: green island, hold the trigger</b>", 0.66f, 1.59f, 1.1f);
             MoreTools(rack, Look);
         }
 
@@ -275,18 +266,17 @@ namespace QuestWater.EditorTools
         static ScriptGraphAsset SwingGraph(float yaw)
         {
             var g = new FlowGraph { title = "Hammock swings", summary = "Swings the cloth: by the wind, by a guest, by a hand." };
-            ControlInput after = null;
-            var s = new Steps(g, Add(g, new Update(), -300, 600).trigger, 0);
+            // Who is on it or at it, five times a second; it swings in every frame, as long as somebody is near enough to see that.
+            var s = new Steps(g, Often(g, "next look", 0.2f, -600, 600), 0);
             ValueOutput Seat(string what, float y) => Of(g, typeof(BSSeat), what, s.x - 300, y, Kept(g, "seat", s.x - 500, y));
             // How far it goes, in degrees. "to" is where that is heading.
             void Aim(ControlOutput when, ValueOutput degrees, float y)
             {
                 var to = Keep(g, "to", degrees, s.x, y);
                 when.ConnectToValid(to.assign);
-                to.assigned.ConnectToValid(after);
             }
             var glide = Keep(g, "wide", Do(g, typeof(Mathf), "MoveTowards", 2600, 900, KeptAs(g, "wide", 2300, 900), KeptAs(g, "to", 2300, 1000), Times(g, Of(g, typeof(Time), "deltaTime", 2200, 1100), null, 2.5f, 2400, 1100)), 2800, 600);
-            after = glide.assign;
+            Lazy(g, "awake", Add(g, new Update(), 1700, 200).trigger, 0.5f, Within(g, Of(g, typeof(Transform), "position", 1500, 400), 22, 1700, 400), 2000, 200).ConnectToValid(glide.assign);
             var mine = AskWhether(g, Seat("IsOccupiedByLocalPlayer", 900), s.x, 600);
             s.Next(mine.enter, mine.ifFalse);
             ValueOutput Degrees(float d, float y) => Add(g, new Literal(typeof(float), d), s.x - 200, y).output;

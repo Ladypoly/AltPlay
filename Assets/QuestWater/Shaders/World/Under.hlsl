@@ -21,7 +21,8 @@ float UnderWater()
     float4 at = LOAD_TEXTURE2D_LOD(_QWView, int2(0, 38), 0);
     return abs(at.y - VIEW_MARK) < 0.1 && at.z > 0.5 ? max(at.w, 0.02) : -1.0;
 }
-#define UNDER_THICK (0.12 * SEA_MURK)
+float _QWReef; // 0 to 1: how near this player is to the reef. There the water is twice as clear.
+#define UNDER_THICK ((0.12 - 0.055 * _QWReef) * SEA_MURK)
 // What one sees where there is nothing but water: bright above, dark below.
 half3 UnderBody(half up)
 {
@@ -33,6 +34,22 @@ half3 UnderFog(half3 c, float3 fromEye)
     float dist = length(fromEye);
     half3 through = half3(exp(-dist * UNDER_THICK * float3(2.2, 1.0, 0.85))); // red goes first
     return lerp(UnderBody(half(fromEye.y / max(dist, 1e-3))), c, through);
+}
+// Seen from below, what stands above the water shows only in the round window overhead. Everywhere else the surface mirrors the deep, and hides
+// it: there it is laid flat against the surface, so that no island stands before the mirror as a dark shape. For the points of all solid things.
+float3 UnderRoof(float3 ws)
+{
+    float deep = UnderWater();
+    if (deep <= 0.0) return ws;
+    float3 eye = MiddleEye(), off = ws - eye;
+    float seen = smoothstep(0.5, 0.72, off.y / max(length(off), 1e-3));
+    ws.y = min(ws.y, lerp(eye.y + deep, ws.y, seen));
+    return ws;
+}
+// What water takes besides that: red goes first, as in UnderFog. For the colour of a point.
+half3 UnderTint(float3 fromEye)
+{
+    return UnderWater() > 0.0 ? half3(exp(-length(fromEye) * UNDER_THICK * float3(1.2, 0.0, -0.15))) : half3(1, 1, 1);
 }
 // Haze of the air, or of the water while the eyes are in it: colour to add, and what is left of the thing's own.
 half4 HazeOver(float3 fromEye)

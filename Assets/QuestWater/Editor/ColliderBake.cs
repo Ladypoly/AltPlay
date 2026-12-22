@@ -78,6 +78,15 @@ namespace QuestWater.EditorTools
                 var deep = Child(floor, $"Open sea {i}", Walkable).AddComponent<BoxCollider>();
                 deep.center = Quaternion.Euler(0, 90 * i, 0) * new Vector3(0, 0, (Edge + half) / 2) + Vector3.up * (Wade - 0.5f);
                 deep.size = ends ? new Vector3(2 * Edge, 1, Edge - half) : new Vector3(Edge - half, 1, 2 * half);
+                if (i != 1) continue;
+                // The one to the east has a gap for the basin of the reef, see WorldReef.cs: a piece on each side of it.
+                const float gap = 21;
+                Vector2 at = WorldSetup.ReefAt;
+                void Piece(BoxCollider c, float x0, float x1, float z0, float z1) { c.center = new Vector3((x0 + x1) / 2, Wade - 0.5f, (z0 + z1) / 2); c.size = new Vector3(x1 - x0, 1, z1 - z0); }
+                Piece(deep, half, at.x - gap, -half, half);
+                Piece(deep.gameObject.AddComponent<BoxCollider>(), at.x + gap, Edge, -half, half);
+                Piece(deep.gameObject.AddComponent<BoxCollider>(), at.x - gap, at.x + gap, -half, at.y - gap);
+                Piece(deep.gameObject.AddComponent<BoxCollider>(), at.x - gap, at.x + gap, at.y + gap, half);
             }
             AssetDatabase.SaveAssets();
             Debug.Log("QuestWater: colliders baked");

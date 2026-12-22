@@ -94,4 +94,56 @@ SeaSample SeaAt(float2 xz)
     o.velocity = (wn.x * vel + (height - wn.x * z.x) * _SwellAmp[0].y * along) * gain;
     return o;
 }
+
+#ifdef QW_WORLD
+// The great wave, let loose at _QWTsunami by the clock that all share (WorldTsunami.cs). First the sea draws back, then it comes: a wall from the
+// horizon that grows as the sea gets shallow, runs on over the whole island and leaves high water behind it. Worked out from the time alone, so
+// everybody has the same. The solver could not carry it, its water may not run that fast: while the wave passes it follows this too (ContinuityCell).
+float _QWTsunami;
+#define TSUNAMI_FROM 320.0 // metres out to sea where it starts; these three also stand in WorldTsunami.cs
+#define TSUNAMI_PACE 11.0
+#define TSUNAMI_LASTS 62.0
+float TsunamiAge()
+{
+    if (_QWTsunami <= 0.0) return -1.0;
+    float age = SwellClock() - _QWTsunami;
+    if (age < -1800.0) age += 3600.0;
+    return age < TSUNAMI_LASTS ? age : -1.0;
+}
+#define TSUNAMI_HIGH 13.0 // its crest at the edge of the beach
+float TsunamiAhead(float along, float age) { return along + TSUNAMI_FROM - TSUNAMI_PACE * age; }
+float TsunamiHigh(float along) { return TSUNAMI_HIGH * lerp(0.55, 1.0, smoothstep(-300.0, -60.0, along)) * lerp(1.0, 0.42, smoothstep(-14.0, 22.0, along)); }
+// 1 on its crest, falling off steeply ahead of it.
+float TsunamiCrest(float along, float ahead)
+{
+    float wide = 11.0 + 0.05 * max(-along - 36.0, 0.0); // the far sea's points lie wide apart
+    float to = 1.0 / cosh(clamp(ahead / (ahead > 0.0 ? 0.6 * wide : 1.5 * wide), -12.0, 12.0));
+    return to * to;
+}
+float TsunamiRise(float along, float age)
+{
+    float ahead = TsunamiAhead(along, age), high = TsunamiHigh(along), crest = TsunamiCrest(along, ahead);
+    float rest = ahead > 0.0 ? -1.2 * smoothstep(0.0, 10.0, age) * smoothstep(0.0, 14.0, ahead) : 0.33 * high * exp(ahead / 90.0); // high water stands behind it
+    return (high * smoothstep(0.0, 7.0, age) * crest + rest * (1.0 - crest)) * (1.0 - smoothstep(0.7 * TSUNAMI_LASTS, TSUNAMI_LASTS, age));
+}
+// Where it is white: the lip that is about to break, and what it rolls before its foot. Its face is water.
+float TsunamiFoam(float along, float age)
+{
+    float ahead = TsunamiAhead(along, age), crest = TsunamiCrest(along, ahead), grown = smoothstep(4.0, 12.0, age);
+    float lip = smoothstep(0.72, 0.95, crest) * smoothstep(-7.0, -0.5, ahead), foot = ahead > 0.0 ? smoothstep(0.03, 0.08, crest) * (1.0 - smoothstep(0.12, 0.26, crest)) : 0.0;
+    return grown * max(lip, foot * smoothstep(-70.0, -20.0, along));
+}
+// Adds it to the sea at xz. Returns how much of its foam is there, 0 to 1.
+float AddTsunami(float2 xz, inout SeaSample o)
+{
+    float age = TsunamiAge();
+    if (age < 0.0) return 0.0;
+    float2 way = _SwellHeading.xy;
+    float along = dot(xz, way), rise = TsunamiRise(along, age), steep = (TsunamiRise(along + 0.5, age) - TsunamiRise(along - 0.5, age));
+    o.height += rise;
+    o.slope += steep * way;
+    o.velocity += 1.25 * rise * way;
+    return TsunamiFoam(along, age);
+}
+#endif
 #endif

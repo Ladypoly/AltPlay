@@ -168,7 +168,11 @@ Shader "QuestWater/World/Water"
             #pragma fragment Frag
             SOURCES(_SelfTexture2D, _Foam)
             #include "../SolverCells.hlsl"
-            float4 Frag(v2f_customrendertexture v) : SV_Target { return MomentumCell(Begin(v)); }
+            float4 Frag(v2f_customrendertexture v) : SV_Target
+            {
+                [branch] if (_QWRest > 0.5) return tex2Dlod(_SelfTexture2D, float4(v.globalTexcoord.xy, 0, 0));
+                return MomentumCell(Begin(v));
+            }
             ENDHLSL
         }
         Pass
@@ -181,6 +185,7 @@ Shader "QuestWater/World/Water"
             #include "../SolverCells.hlsl"
             float4 Frag(v2f_customrendertexture v) : SV_Target
             {
+                [branch] if (_QWRest > 0.5) return tex2Dlod(_SelfTexture2D, float4(v.globalTexcoord.xy, 0, 0));
                 int2 i = Begin(v);
                 float2 place = abs(CellPosition(i));
                 [branch] if (max(place.x, place.y) > 0.5 * _Domain - 6.0) SwellNow(); // only the rim follows the swell
@@ -205,7 +210,7 @@ Shader "QuestWater/World/Water"
             #pragma fragment Frag
             SOURCES(_State, _SelfTexture2D)
             #include "../SolverCells.hlsl"
-            float4 Frag(v2f_customrendertexture v) : SV_Target { float4 foam, surf; int2 i = Begin(v); SurfaceCell(i, foam, surf); foam.x = min(foam.x + Churn(CellPosition(i), At(i)), 2.0); return foam; }
+            float4 Frag(v2f_customrendertexture v) : SV_Target { [branch] if (_QWRest > 0.5) return tex2Dlod(_SelfTexture2D, float4(v.globalTexcoord.xy, 0, 0)); float4 foam, surf; int2 i = Begin(v); SurfaceCell(i, foam, surf); foam.x = min(foam.x + Churn(CellPosition(i), At(i)), 2.0); return foam; }
             ENDHLSL
         }
         Pass
@@ -218,6 +223,7 @@ Shader "QuestWater/World/Water"
             #include "../SolverCells.hlsl"
             float4 Frag(v2f_customrendertexture v) : SV_Target 
             {
+                [branch] if (_QWRest > 0.5) return tex2Dlod(_SelfTexture2D, float4(v.globalTexcoord.xy, 0, 0));
                 float4 foam, surf;
                 SurfaceCell(Begin(v), foam, surf);
                 // A front that moves on fills its next cells over a few frames, not in one: that was the jitter along it.
@@ -230,6 +236,7 @@ Shader "QuestWater/World/Water"
                 {
                     SwellNow();
                     SeaSample sea = SeaAt(p);
+                    AddTsunami(p, sea);
                     surf = lerp(surf, float4(sea.height + SEA_LEVEL, 2.0, sea.slope), rim);
                 }
                 return surf;
@@ -246,6 +253,7 @@ Shader "QuestWater/World/Water"
             #include "StoneConst.hlsl"
             float4 Frag(v2f_customrendertexture v) : SV_Target
             {
+                [branch] if (_QWRest > 0.5) return tex2Dlod(_SelfTexture2D, float4(v.globalTexcoord.xy, 0, 0));
                 float4 stone = STONES[min((int)(v.globalTexcoord.y * STONE_COUNT), STONE_COUNT - 1)];
                 float a = v.globalTexcoord.x * 6.2831853, dt = min(unity_DeltaTime.x, 0.05);
                 float2 way = float2(cos(a), sin(a)), was = tex2Dlod(_SelfTexture2D, float4(v.globalTexcoord.xy, 0, 0)).xy;
@@ -329,6 +337,7 @@ Shader "QuestWater/World/Water"
             }
             float4 Frag(v2f_customrendertexture v) : SV_Target
             {
+                [branch] if (_QWRest > 0.5) return tex2Dlod(_SelfTexture2D, float4(v.globalTexcoord.xy, 0, 0));
                 float x = (floor(v.globalTexcoord.x * DROPS) + 0.5) / DROPS, dt = min(unity_DeltaTime.x, 0.03);
                 int slot = (int)(x * DROPS);
                 bool first = v.globalTexcoord.y < 0.5;
@@ -382,11 +391,16 @@ Shader "QuestWater/World/Water"
                     float2 head = float2(_QWMeX, _QWMeZ);
                     float4 was = tex2Dlod(_SelfTexture2D, float4(0.5 / _CustomRenderTextureWidth, 38.5 / _CustomRenderTextureHeight, 0, 0));
                     bool before = abs(was.y - 7.0) < 0.1 && was.z > 0.5, water = true;
-                    float deep = SEA_LEVEL - _QWMeY;
+                    float level = SEA_LEVEL;
                     if (max(abs(head.x), abs(head.y)) < 35.5) // not in a dry pit
-                        water = tex2Dlod(_State, float4((floor((head / _Domain + 0.5) * 512.0) + 0.5) / 512.0, 0, 0)).x > 0.05;
+                    {
+                        float4 here = tex2Dlod(_State, float4((floor((head / _Domain + 0.5) * 512.0) + 0.5) / 512.0, 0, 0));
+                        water = here.x > 0.05;
+                        if (TsunamiAge() > 0.0) level = max(level, here.x + here.w); // the flood stands over the still sea
+                    }
+                    float deep = level - _QWMeY;
                     bool under = water && deep > (before ? 0.0 : 0.1) && dot(abs(float3(head, _QWMeY)), 1) > 0.0;
-                    return float4(SEA_LEVEL, 7.0, under ? 1.0 : 0.0, deep);
+                    return float4(level, 7.0, under ? 1.0 : 0.0, deep);
                 }
                 float i = at.x, r = at.y, t = 2.0 * fmod(i, side) / side - 1.0;
                 int edge = at.x / 64;
@@ -395,7 +409,10 @@ Shader "QuestWater/World/Water"
                 SwellNow();
                 SeaSample sea = SeaAt(p);
                 float keep = exp(-max(max(abs(p.x), abs(p.y)) - half_, 0.0) / 220.0);
-                return float4(sea.height * FarKeep(p) + SEA_LEVEL, sea.slope * keep, 0.0);
+                sea.height *= FarKeep(p);
+                sea.slope *= keep;
+                float breaks = AddTsunami(p, sea); // the only foam out there
+                return float4(sea.height + SEA_LEVEL, sea.slope, breaks);
             }
             ENDHLSL
         }

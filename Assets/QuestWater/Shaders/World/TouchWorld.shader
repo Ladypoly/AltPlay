@@ -1,4 +1,4 @@
-// Pass 0: where players, hands and tools are, and how fast. Pass 1: which are near each 2.25 m tile. Pass 2: the sand they work.
+// Pass 0: where players, hands and tools are, and how fast. Pass 1: which are near each 2.25 m tile. Pass 2: the sand they work. Pass 3: what the water guns did.
 Shader "QuestWater/World/Touch"
 {
     Properties
@@ -6,6 +6,7 @@ Shader "QuestWater/World/Touch"
         [NoScaleOffset] _Touch("Touch", 2D) = "black" {}
         [NoScaleOffset] _Tiles("Tiles", 2D) = "black" {}
         [NoScaleOffset] _Sand("Sand as it was", 2D) = "black" {}
+        [NoScaleOffset] _Jets("Jets", 2D) = "black" {}
     }
     SubShader
     {
@@ -15,7 +16,7 @@ Shader "QuestWater/World/Touch"
         #define _SelfTexture2D _SelfTexture2D_low
         #include "UnityCustomRenderTexture.cginc"
         #undef _SelfTexture2D
-        sampler2D_float _SelfTexture2D, _Touch, _Tiles, _Sand;
+        sampler2D_float _SelfTexture2D, _Touch, _Tiles, _Sand, _Jets;
         #include "Touch.hlsl"
         float4 Row(sampler2D_float map, int k, float row) { return tex2Dlod(map, float4((k + 0.5) / TOUCH_WIDE, (row + 0.5) / 2.0, 0, 0)); }
         ENDHLSL
@@ -29,50 +30,59 @@ Shader "QuestWater/World/Touch"
             float4 _QWBody0, _QWBody1, _QWBody2, _QWBody3, _QWBody4, _QWBody5, _QWBody6, _QWBody7,
                    _QWBody8, _QWBody9, _QWBody10, _QWBody11, _QWBody12, _QWBody13, _QWBody14;
             #include "TouchGlobals.hlsl"
-            JET_GLOBALS(0) JET_GLOBALS(1) JET_GLOBALS(2) JET_GLOBALS(3) JET_GLOBALS(4) JET_GLOBALS(5)
+            #define JET_READ(x, y) tex2Dlod(_Jets, float4(((x) + 0.5) / JET_COLUMNS, ((y) + 0.5) / (2.0 * JETS), 0, 0))
+            #include "JetTrail.hlsl"
             sampler2D_float _QWWater; // set by a graph, as _QWWet below
 
             // Where the jet of a water gun comes down on sand or water, or meets a player.
             float4 Jet(int gun, bool first)
             {
-                float4 muzzle[JETS] = { EACH_JET(JET_FROM) };
-                float3 ways[JETS] = { EACH_JET(JET_WAY) };
-                float force = muzzle[gun].w;
-                if (force < 0.05) return 0;
-                float3 from = muzzle[gun].xyz, speed = ways[gun] * JET_SPEED(force), p = from;
-                float t = 0.0, stride = JET_LONGEST / 24.0, level = 0.0;
-                bool hit = false;
-                [loop] for (int i = 0; i < 30; i++)
-                {
-                    float next = t + stride;
-                    p = from + speed * next;
-                    p.y -= 4.9 * next * next;
-                    float4 s = tex2Dlod(_QWWater, float4((floor((clamp(p.xz, -35.8, 35.8) / 72.0 + 0.5) * 512.0) + 0.5) / 512.0, 0, 0));
-                    level = s.x + s.w;
-                    if (p.y >= level) t = next; else hit = true;
-                    if (hit) stride *= 0.5; // under the ground for the first time: from here on by halves
-                }
-                if (!hit) t = JET_LONGEST;
                 // Only heads are known: a body is what hangs below one. Who holds the gun is behind its muzzle.
                 float4 heads[BODIES - 1] = { _QWBody0, _QWBody1, _QWBody2, _QWBody3, _QWBody4, _QWBody5, _QWBody6, _QWBody7,
                     _QWBody8, _QWBody9, _QWBody10, _QWBody11, _QWBody12, _QWBody13, _QWBody14 };
-                float flat_ = max(dot(speed.xz, speed.xz), 0.01);
-                [loop] for (int b = 0; b < BODIES - 1; b++)
+                // Along the water that is in the air now, from the muzzle on, until it meets something.
+                const float stride = JET_LONGEST / 32.0;
+                float4 from; float3 way;
+                float3 was = 0.0; bool had = false;
+                [loop] for (int i = 0; i <= 32; i++)
                 {
-                    float3 head = heads[b].xyz;
-                    float when = dot(head.xz - from.xz, speed.xz) / flat_;
-                    if (dot(abs(head), 1) == 0.0 || when < 0.03 || when >= t) continue;
-                    float3 q = from + speed * when;
-                    q.y -= 4.9 * when * when;
-                    if (distance(q.xz, head.xz) > 0.3 || q.y > head.y + 0.25 || q.y < head.y - 1.6) continue;
-                    hit = true;
-                    t = max(when - 0.2 / sqrt(flat_), 0.01);
-                    p = from + speed * t;
+                    float t = i * stride;
+                    JetThen(gun, t, from, way);
+                    if (from.w < 0.05) { had = false; continue; }
+                    float3 speed = way * JET_SPEED(from.w), p = from.xyz + speed * t;
                     p.y -= 4.9 * t * t;
-                    level = p.y;
+                    speed.y -= 9.8 * t;
+                    if (had)
+                    {
+                        float3 step_ = p - was;
+                        float flat_ = max(dot(step_.xz, step_.xz), 1e-4), part = 9.0, level = 0.0;
+                        [loop] for (int b = 0; b < BODIES - 1; b++)
+                        {
+                            float3 head = heads[b].xyz;
+                            if (dot(abs(head), 1) == 0.0) continue;
+                            float at = saturate(dot(head.xz - was.xz, step_.xz) / flat_);
+                            float3 q = was + step_ * at;
+                            if (t - stride * (1.0 - at) < 0.03 || distance(q.xz, head.xz) > 0.3 || q.y > head.y + 0.25 || q.y < head.y - 1.6 || at >= part) continue;
+                            part = max(at - 0.2 / sqrt(flat_), 0.0);
+                            level = was.y + step_.y * part;
+                        }
+                        float4 s = tex2Dlod(_QWWater, float4((floor((clamp(p.xz, -35.8, 35.8) / 72.0 + 0.5) * 512.0) + 0.5) / 512.0, 0, 0));
+                        float ground = s.x + s.w, over = was.y - ground;
+                        if (p.y < ground)
+                        {
+                            float at = saturate(over / max(was.y - p.y, 1e-3));
+                            if (at < part) { part = at; level = ground; }
+                        }
+                        if (part < 2.0)
+                        {
+                            float3 q = was + step_ * part;
+                            return first ? float4(q.x, level, q.z, from.w) : float4(speed, max(t - stride * (1.0 - part), 0.01));
+                        }
+                    }
+                    was = p;
+                    had = true;
                 }
-                if (!hit) return 0;
-                return first ? float4(p.x, level, p.z, force) : float4(speed.x, speed.y - 9.8 * t, speed.z, t);
+                return 0;
             }
 
             // Place, and how upright it is held.
@@ -158,6 +168,7 @@ Shader "QuestWater/World/Touch"
             }
             float Hash(float3 p) { p = frac(p * 0.1031); p += dot(p, p.zyx + 31.32); return frac((p.x + p.y) * p.z); }
 
+            float _QWFlood; // 1 while the great wave runs over the beach
             float4 Ground(float2 p) { return tex2Dlod(_Sand, float4(p / 72.0 + 0.5, 0, 0)); }
             // The castle kit: how high a mould fills the sand at p, or far below when it does not. at: its opening, way: its right, up: 1 with the
             // opening up. 0 square tower, 1 round tower with a pointed roof, 2 wall, 3 gate. A piece keeps to the points of the sand's mesh, 12.5 cm
@@ -249,6 +260,16 @@ Shader "QuestWater/World/Touch"
                 float dt = min(unity_DeltaTime.x, 0.03);
                 float4 C = Sand(uv), E = Sand(uv + float2(e, 0)), W = Sand(uv - float2(e, 0)), S = Sand(uv + float2(0, e)), N = Sand(uv - float2(0, e));
                 if (all(uv < e)) return Carried(C.zw, e, cell, dt);
+                uint near = UnpackNear(tex2Dlod(_Tiles, float4(p / 72.0 + 0.5, 0, 0)));
+                // Most of the beach is as it was, and nothing is near: there only the damp is followed. That is what keeps this map cheap.
+                float2 rake = p - float2(_QWRakeX, _QWRakeZ), m0 = p - float2(_QWMould0X, _QWMould0Z), m1 = p - float2(_QWMould1X, _QWMould1Z), m2 = p - float2(_QWMould2X, _QWMould2Z), m3 = p - float2(_QWMould3X, _QWMould3Z);
+                float gap_ = min(dot(rake, rake), min(min(dot(m0, m0), dot(m1, m1)), min(dot(m2, m2), dot(m3, m3))));
+                [branch]
+                if (near == 0 && gap_ > 0.49 && C.y <= 1.0 && max(max(abs(C.x), abs(E.x)), max(abs(W.x), max(abs(S.x), abs(N.x)))) < 1e-4)
+                {
+                    float damp = tex2Dlod(_QWWet, float4(p / 72.0 + 0.5, 0, 0)).y;
+                    return float4(0, damp > 0.995 ? lerp(C.y, 0.35, 1.0 - exp(-1.5 * dt)) : lerp(C.y, damp, 1.0 - exp(-2.0 * dt)), 0, 0);
+                }
                 float added = C.x + Slide(C, E, cell) + Slide(C, W, cell) + Slide(C, S, cell) + Slide(C, N, cell);
                 float firm = C.y;
 
@@ -267,11 +288,11 @@ Shader "QuestWater/World/Touch"
 
                 // The sea levels it in a minute or so, the wind in a quarter of an hour; not what is packed. Seldom and in
                 // bites of 2 %: smaller steps get lost at 16 bits, or grow to many times their size, as the device rounds.
-                float chance = sqrt(50.0 * dt / (washed ? 45.0 : 900.0)); // two throws: one is too coarse for so rare a thing
+                float chance = sqrt(50.0 * dt / (washed ? _QWFlood > 0.5 ? 2.5 : 45.0 : 900.0)); // two throws: one is too coarse for so rare a thing
                 float3 dice = float3(floor(uv / e), frac(_Time.y) * 977.0);
+                if (washed && _QWFlood > 0.5) firm = min(firm, 1.0); // the great wave leaves no castle
                 if ((washed || firm < PACKED) && Hash(dice) < chance && Hash(dice.yxz + 37.7) < chance) added *= 0.98;
 
-                uint near = UnpackNear(tex2Dlod(_Tiles, float4(p / 72.0 + 0.5, 0, 0)));
                 if (near != 0)
                 {
                     float ground = tex2Dlod(_Sand, float4(p / 72.0 + 0.5, 0, 0)).x;
@@ -394,6 +415,28 @@ Shader "QuestWater/World/Touch"
                     }
                 }
                 return float4(added, firm, (E.x - W.x) / (2.0 * cell), (S.x - N.x) / (2.0 * cell));
+            }
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "Jets"
+            HLSLPROGRAM
+            #pragma vertex CustomRenderTextureVertexShader
+            #pragma fragment Frag
+            JET_GLOBALS(0) JET_GLOBALS(1) JET_GLOBALS(2) JET_GLOBALS(3) JET_GLOBALS(4) JET_GLOBALS(5)
+            #define JET_READ(x, y) 0
+            #include "JetTrail.hlsl"
+            float4 Frag(v2f_customrendertexture v) : SV_Target
+            {
+                int x = (int)(v.globalTexcoord.x * JET_COLUMNS), y = (int)(v.globalTexcoord.y * 2.0 * JETS), gun = y / 2;
+                float now = JetClock() * JET_EACH;
+                // This frame's column, and those that went by since the last one.
+                float behind = fmod(fmod(floor(now), JET_COLUMNS) - x + JET_COLUMNS, JET_COLUMNS);
+                if (behind > 0.0 && behind > now - floor(now - unity_DeltaTime.x * JET_EACH) - frac(now)) return tex2Dlod(_SelfTexture2D, float4(v.globalTexcoord.xy, 0, 0));
+                float4 muzzle[JETS] = { EACH_JET(JET_FROM) };
+                float3 ways[JETS] = { EACH_JET(JET_WAY) };
+                return y - 2 * gun == 0 ? muzzle[gun] : float4(ways[gun], 0);
             }
             ENDHLSL
         }

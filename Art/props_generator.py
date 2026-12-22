@@ -154,7 +154,6 @@ def build_board():
         b = one(block(vec(1.0, 0.016, 1.0)), (x, front - 0.005, z), None, (wide, 1, tall), P["Paint"])
         solid.append(only(store(b, "UVMap", WHITE(), "CORNER", "FLOAT2"), S(G.node("FunctionNodeCompare", P["Panel"], k, operation="EQUAL", data_type="INT").outputs[0])))
     panel(1, 0.0, 1.395, 1.6, 1.22)
-    for x, z, wide, tall in ((-0.58, 1.625, 0.98, 0.19), (-0.58, 1.265, 0.62, 0.1), (-0.58, 1.045, 0.98, 0.1), (0.51, 1.27, 0.74, 0.19), (1.06, 1.27, 0.32, 0.19), (0.66, 1.6, 1.12, 0.19), (-0.68, 0.835, 0.78, 0.085)): panel(2, x, z, wide, tall)
     G.part("Shelf")
     d = P["Shelf"]
     has = more(d, 0.02)
@@ -902,9 +901,407 @@ def build_fire():
         solid += log(ends[0], ends[1], r, (0.78, 0.68, 0.58), 12, lambda i, j: WOOD(i / 12 * 0.7, j * 1.1), (0.1 * k, 0.21 * k, 0), (1.15, 1.02, 0.86))
     return finish(solid, (), rocks)
 
+def build_treasure():
+    """Kind 0: chest without its lid, 1: the lid, hinged at its origin, 2: what lies in it, 3: bottle with a letter. Front is +Y."""
+    P = start("Beach Treasure", [("Kind", "Int", 0, 0, 3)])
+    when, solid = when_of(P["Kind"]), []
+    gold, dark, iron = (1.0, 0.62, 0.08), (0.03, 0.03, 0.035), (0.16, 0.15, 0.15)
+    flat = lambda thing: store(thing, "UVMap", WHITE(), "CORNER", "FLOAT2")
+    wide, deep, high = 0.62, 0.40, 0.27
+    G.part("Chest")
+    box = []
+    for side in (-1, 1):
+        for k in range(3):
+            z = (k + 0.5) * high / 3
+            box.append(one(block(vec(wide, 0.03, high / 3 - 0.004)), (0, side * (deep / 2 - 0.015), z), None, None, shade(P["Seed"] + 7 * k + side, 0.42, 0.56), wood_shift(0.1, P["Seed"] + 5 * k + side + 40)))
+            box.append(one(block(vec(deep - 0.03, 0.03, high / 3 - 0.004)), (side * (wide / 2 - 0.015), 0, z), (0.0, 0.0, math.pi / 2), None, shade(P["Seed"] + 9 * k + side + 20, 0.42, 0.56), wood_shift(0.1, P["Seed"] + 6 * k + side + 80)))
+        for x in (-0.2, 0.2): box.append(one(flat(block(vec(0.045, 0.008, high))), (x, side * (deep / 2 + 0.003), high / 2), None, None, iron))
+        for y in (-1, 1): box.append(one(flat(block(vec(0.05, 0.05, high + 0.004))), (side * (wide / 2 - 0.02), y * (deep / 2 - 0.02), high / 2), None, None, iron))
+        box.append(one(torus(0.05, 0.008, 10, 6, WHITE), (side * (wide / 2 + 0.012), 0, 0.15), (0.0, math.pi / 2, 0.0), None, gold))
+    box.append(one(block(vec(wide - 0.03, deep - 0.03, 0.02)), (0, 0, 0.012), None, None, (0.4, 0.4, 0.4)))
+    box.append(one(flat(block(vec(0.1, 0.016, 0.1))), (0, deep / 2 + 0.008, high - 0.06), None, None, gold))
+    box.append(one(lathe([(0.0, 0.013), (0.002, 0.0005)], 8, WHITE), (0, deep / 2 + 0.0165, high - 0.055), (-math.pi / 2, 0.0, 0.0), None, dark))
+    box.append(one(block(vec(0.01, 0.002, 0.03)), (0, deep / 2 + 0.0165, high - 0.072), None, None, dark))
+    solid.append(when(0, *box))
+    G.part("Lid")
+    r, mid = deep / 2, deep / 2  # hinge at the back edge, the vault goes forward from there
+    bow_ = lambda i, n, q: (mid - cos(i / n * math.pi) * r * q, sin(i / n * math.pi) * r * 0.72 * q)
+    def vault(q, x0, x1, n=9, flip=False, uv=None):
+        return grid(n + 1, 2, lambda i, j: vec(x0 + (x1 - x0) * j, *bow_(i, n, q)), uv or (lambda i, j: WOOD(i * 0.063, (x1 - x0) * j)), False, flip)
+    def end(x, flip): return grid(10, 2, lambda i, j: vec(x, mid - cos(i / 9 * math.pi) * r * (1 - j * 0.98), sin(i / 9 * math.pi) * r * 0.72 * (1 - j * 0.98)), lambda i, j: WOOD(j * 0.15, i * 0.05), False, flip)
+    lid = [store(vault(1.0, -wide / 2, wide / 2, 9, True), "tint", (0.5, 0.5, 0.5)), store(vault(0.93, -wide / 2, wide / 2), "tint", (0.36, 0.36, 0.36)),
+           store(end(wide / 2, True), "tint", (0.45, 0.45, 0.45)), store(end(-wide / 2, False), "tint", (0.45, 0.45, 0.45)),
+           store(end(wide / 2 - 0.02, False), "tint", (0.3, 0.3, 0.3)), store(end(-wide / 2 + 0.02, True), "tint", (0.3, 0.3, 0.3))]
+    for x in (-0.2, 0.2, -wide / 2 + 0.012, wide / 2 - 0.012): lid.append(store(vault(1.035, x - 0.0225, x + 0.0225, 9, True, WHITE), "tint", iron))
+    lid.append(one(flat(block(vec(0.07, 0.014, 0.08))), (0, deep + 0.012, -0.012), None, None, gold))
+    solid.append(when(1, *lid))
+    G.part("Gold")
+    heap = lathe([(0.10, 0.27), (0.16, 0.20), (0.205, 0.11), (0.225, 0.0005)], 14, WHITE, None, False, 0.62)
+    n = 46
+    turn, away = index() * 2.39996, ((index() + 0.5) / n) ** 0.5 * 0.265
+    lie = vec(cos(turn) * away, sin(turn) * away * 0.62, 0.232 - away * away * 1.55 + dice(-0.004, 0.012, P["Seed"] + 3))
+    coins = instances(points(n, lie), lathe([(-0.003, 0.0005), (-0.003, 0.026), (0.003, 0.026), (0.003, 0.0005)], 9, WHITE, None, False), vec(dice(-0.6, 0.6, P["Seed"] + 4), dice(-0.6, 0.6, P["Seed"] + 5), 0), None, vec(*gold) * dice(0.75, 1.25, P["Seed"] + 6))
+    gem = lathe([(-0.026, 0.0005), (0.004, 0.024), (0.014, 0.016), (0.0145, 0.0005)], 6, WHITE, None, False)
+    gems = [one(gem, at, (0.5, 0.3 * k, k), None, tint) for k, (at, tint) in enumerate((((0.13, 0.05, 0.215), (0.85, 0.02, 0.06)), ((-0.15, 0.06, 0.205), (0.03, 0.55, 0.16)), ((0.02, 0.10, 0.215), (0.03, 0.16, 0.85)), ((-0.05, -0.08, 0.23), (0.7, 0.05, 0.6)), ((0.2, -0.04, 0.18), (0.03, 0.5, 0.7))))]
+    cup = one(lathe([(0.0, 0.035), (0.006, 0.033), (0.012, 0.008), (0.05, 0.007), (0.06, 0.02), (0.085, 0.04), (0.125, 0.043), (0.12, 0.037), (0.075, 0.0005)], 12, WHITE), (-0.13, -0.05, 0.19), (0.5, -0.45, 0.0), None, gold)
+    solid.append(when(2, store(heap, "tint", (0.62, 0.36, 0.04)), coins, *gems, cup))
+    G.part("Bottle")
+    glass, paper = (0.10, 0.34, 0.20), (0.60, 0.62, 0.38)
+    solid.append(when(3, lathe([(-0.13, 0.0005), (-0.13, 0.034), (-0.122, 0.042), (-0.075, 0.0425)], 14, WHITE, glass), lathe([(-0.075, 0.0425), (0.03, 0.0425)], 14, WHITE, paper), lathe([(0.03, 0.0425), (0.055, 0.036), (0.075, 0.019), (0.13, 0.0155), (0.131, 0.02), (0.145, 0.02), (0.146, 0.013)], 14, WHITE, glass),
+        lathe([(0.14, 0.013), (0.168, 0.0145), (0.17, 0.0005)], 10, WHITE, (0.62, 0.40, 0.20)), torus(0.0435, 0.0035, 14, 4, ROPE, (0.9, 0.12, 0.1))))
+    return finish(solid)
+
+def build_reef(K):
+    """What lives under water. K 0: staghorn coral, 1: table coral, 2: brain coral, 3: tube sponges, 4: sea fan, 5: kelp, 6: sea grass, 7: anemone, 8: giant clam, 9: its lid, 10: pearl,
+    11: boulder, 12: arch, 13: butterfly fish, 14: slim fish, 15: turtle, 16: manta. Animals look along +Y. UVMap here is no picture: x how much a point sways or flaps (0 to 1), y how rough it is; the
+    shader has the rest."""
+    P = start(f"Beach Reef {K}", [("Colour", "Vector", (0.9, 0.35, 0.3)), ("Second", "Vector", (1.0, 0.8, 0.6))])
+    seed, solid, C, D = P["Seed"], [], P["Colour"], P["Second"]
+    def when(k, *parts): return join(*parts)
+    STIFF = lambda rough=0.5: (lambda i=0, j=0: vec(0.0, rough, 0))
+    def blend(a, b, t): return a * (1 - t) + b * t
+    def chain(j, values):
+        x = values[0]
+        for q in range(1, len(values)): x = pick(more(j, q - 0.5), x, values[q])
+        return x
+    def clouds(at, scale, detail=2.0):  # soft noise around 0
+        n = G.node("ShaderNodeTexNoise")
+        G.put(n.inputs["Vector"], at); n.inputs["Scale"].default_value = scale; n.inputs["Detail"].default_value = detail
+        return S(n.outputs[0]) - 0.5
+    def weld(g): return S(G.node("GeometryNodeMergeByDistance", g).outputs[0])  # closes the seam, so that it does not tear
+    def body(profile, sides, wob=None, uv=None, tint=None, flat=1.0, is_smooth=True):
+        """As lathe(), but each point may lie further out: wob(i, j)."""
+        def at(i, j):
+            a, r = i / sides * 2 * math.pi, chain(j, [p[1] for p in profile])
+            if wob: r = r * wob(i % sides, j)
+            return vec(cos(a) * r, sin(a) * r * flat, chain(j, [p[0] for p in profile]))
+        g = grid(sides + 1, len(profile), at, uv or STIFF(), is_smooth)
+        return store(g, "tint", tint(named("ki", "FLOAT"), named("k", "FLOAT") - named("ki", "FLOAT") * len(profile)) if callable(tint) else tint) if tint is not None else g
+
+    def fish(rows, sides, flat, tint, tail, fins):
+        """rows: (along, how thick, height of the middle), nose first; its x of the UVMap is how far back a point is."""
+        def at(i, j):
+            a, r = i / sides * 2 * math.pi, chain(j, [q[1] for q in rows])
+            return vec(cos(a) * r * flat, chain(j, [q[0] for q in rows]), sin(a) * r + chain(j, [q[2] for q in rows]))
+        trunk = store(grid(sides + 1, len(rows), at, STIFF(0.0), True, True), "tint", tint(named("ki", "FLOAT"), named("k", "FLOAT") - named("ki", "FLOAT") * len(rows)))
+        def sheet(points_, colour):  # a flat fin between two lines of three points
+            low, high_ = points_
+            return store(grid(3, 2, lambda i, j: vec(0, pick(more(j, 0.5), chain(i, [q[0] for q in low]), chain(i, [q[0] for q in high_])), pick(more(j, 0.5), chain(i, [q[1] for q in low]), chain(i, [q[1] for q in high_]))), STIFF(0.0)), "tint", colour)
+        whole = join(trunk, sheet(tail, D), *[sheet(f, c) for f, c in fins])
+        x, y, z = position().xyz
+        return store(whole, "UVMap", vec(mini(maxi(0.5 - y, 0.0), 1.0), 0.0, 0), "CORNER", "FLOAT2")
+    if K == 0:
+        G.part("Staghorn")
+        rng = np.random.default_rng(5)
+        twigs = []
+        rods = [pole(1.0, 1.0, 5, STIFF(0.8), q) for q in (0.72, 0.35)]
+        def grow(a, way, long_, thick, level):
+            b = a + way * long_
+            t = 0.45 + 0.55 * (level / 3)
+            twigs.append(one(rods[level == 3], vec(*map(float, a)), axes(x=(0.02, 1, 0.01), z=unit(vec(*map(float, way)))), (thick, thick, long_), blend(C, D, t * t)))
+            if level == 3: return
+            for k in range(3 if level < 2 else 2):
+                turn = way + rng.normal(0, 0.62, 3) + np.array([0, 0, 0.35])
+                turn /= np.linalg.norm(turn)
+                if turn[2] < 0.1: turn[2] = 0.25; turn /= np.linalg.norm(turn)
+                grow(a + way * long_ * rng.uniform(0.55, 0.98), turn, long_ * rng.uniform(0.62, 0.85), thick * 0.7, level + 1)
+        for k in range(3):
+            a = k * 2.1 + 0.4
+            w = np.array([0.6 * math.cos(a), 0.6 * math.sin(a), 0.75]); grow(np.array([0.05 * math.cos(a), 0.05 * math.sin(a), -0.06]), w / np.linalg.norm(w), 0.36, 0.036, 1)
+        solid.append(when(0, *twigs))
+
+    if K == 1:
+        G.part("Table")
+        turn = 2 * math.pi / 28
+        ripple = lambda i, j: 1 + pick(more(j, 2.5), 0.0, 1.0) * (0.09 * sin(i * turn * 2 + 0.6) + 0.07 * sin(i * turn * 5 + 2.0) + 0.03 * sin(i * turn * 9))
+        plate = [(-0.05, 0.16), (0.22, 0.09), (0.36, 0.16), (0.50, 0.62), (0.545, 0.88), (0.565, 0.90), (0.545, 0.70), (0.50, 0.32), (0.485, 0.0005)]
+        solid.append(when(1, body(plate, 28, ripple, STIFF(1.0), lambda i, j: blend(C, D, pick(both(more(j, 3.5), less(j, 5.5)), 0.12, 1.0))),
+            *[one(body([(-0.06, 0.12), (0.05, 0.14), (0.12, 0.42), (0.15, 0.60), (0.165, 0.61), (0.15, 0.45), (0.115, 0.0005)], 18, lambda i, j: 1 + pick(more(j, 1.5), 0.0, 0.11) * sin(i * 2 * math.pi / 18 * 3 + 1.0), STIFF(1.0)), at, tilt, vec(q, q, 1), blend(C, D, 0.45)) for at, tilt, q in (((0.16, 0.10, 0.52), (0.05, -0.04, 0.0), 1.0), ((-0.05, 0.02, 0.66), (-0.06, 0.05, 1.0), 0.6))]))
+
+    if K == 2:
+        G.part("Brain")
+        dome = [(0.44 * math.sin(math.radians(q)) - 0.05, 0.55 * math.cos(math.radians(q)) + (0.0 if q else -0.03)) for q in (-14, 4, 18, 32, 46, 60, 74, 86)] + [(0.392, 0.0005)]
+        brain = weld(body(dome, 24, None, STIFF(2.0)))
+        x, y, z = position().xyz
+        g = clouds(position(), 3.4, 1.0)
+        n = S(G.node("GeometryNodeInputNormal").outputs[0])
+        brain = S(G.node("GeometryNodeSetPosition", brain, None, None, n * clouds(position(), 1.6) * 0.30).outputs[0])
+        solid.append(when(2, store(brain, "tint", blend(C, D, mini(maxi(0.5 + g * 1.6, 0.0), 1.0)))))
+
+    if K == 3:
+        G.part("Sponges")
+        tubes = []
+        for k, (px, py, tall, r) in enumerate(((0, 0, 0.92, 0.105), (0.19, 0.06, 0.66, 0.09), (-0.15, 0.13, 0.74, 0.095), (0.05, -0.19, 0.50, 0.085), (-0.17, -0.10, 0.42, 0.08), (0.20, -0.16, 0.34, 0.07))):
+            rows = [(-0.05, 0.55), (0.12, 0.62), (0.45, 0.85), (0.72, 0.95), (0.93, 1.12), (1.0, 1.10), (1.0, 0.86), (0.85, 0.70), (0.55, 0.55), (0.5, 0.001)]
+            t = lambda i, j: C * chain(j, [0.7, 0.75, 0.9, 1.0, 1.1, 1.25, 1.2, 0.55, 0.22, 0.16])
+            tubes.append(one(store(body(rows, 9, lambda i, j, k=k: 1 + 0.06 * sin(i * 2.1 + j * 1.3 + k), STIFF(1.4)), "shade_", t(0, named("k", "FLOAT") - named("ki", "FLOAT") * len(rows))), (px, py, 0), (py * -0.7, px * 0.7, k * 1.0), (r, r, tall)))
+        tubes = store(join(*tubes), "tint", named("shade_"))
+        solid.append(when(3, S(G.node("GeometryNodeRemoveAttribute", tubes, None, "shade_").outputs[0])))
+
+    if K == 4:
+        G.part("Fan")
+        ribs = []
+        strip = grid(2, 2, lambda i, j: vec((i * 2 - 1) * (1 - 0.3 * j), 0, j), STIFF(0.3))
+        rng = np.random.default_rng(8)
+        def rib(a, ang, long_, wide, level):  # flat branches in one plane
+            b = a + np.array([math.sin(ang), math.cos(ang)]) * long_
+            ribs.append(one(strip, (float(a[0]), 0, float(a[1])), (0.0, float(ang), 0.0), (wide, 1, long_ * 1.02)))
+            if level == 4: return
+            for d in ((-0.42, 0.40) if level else (-0.95, -0.48, 0.0, 0.46, 0.92)):
+                turn = max(min(ang + d * rng.uniform(0.75, 1.2), 1.75), -1.75)
+                rib(b, turn, long_ * rng.uniform(0.72, 0.9), wide * 0.72, level + 1)
+        rib(np.array([0.0, -0.05]), 0.0, 0.24, 0.022, 0)
+        fan = store(join(*ribs), "tint", C)
+        x, y, z = position().xyz
+        fan = place(fan, vec(x, 0.10 * x * x + 0.03 * sin(x * 9.0) + 0.02 * sin(z * 7.0), z))
+        fan = store(fan, "UVMap", vec(maxi(z, 0.0) * 0.22, 0.3, 0), "CORNER", "FLOAT2")
+        solid.append(when(4, store(fan, "tint", blend(C, D, mini(maxi(z, 0.0) / 1.1, 1.0)))))
+
+    if K == 5:
+        G.part("Kelp")
+        def leaf(i, j):
+            t = j / 9
+            w = 0.075 * sin(mini(t * 0.92 + 0.08, 1.0) * math.pi) ** 0.6 * (1 + 0.25 * sin(j * 2.4))
+            a = t * 2.6
+            return vec((i - 1) * w * cos(a), (i - 1) * w * sin(a) + 0.20 * t * t + absolute(i - 1) * 0.02, t * 2.4)
+        g = points(6, vec(dice(-0.22, 0.22, seed + 1), dice(-0.22, 0.22, seed + 2), -0.05))
+        tall = dice(0.6, 1.15, seed + 5)
+        kelp = instances(g, grid(3, 10, leaf, STIFF()), euler(0.0, 0.0, dice(0.0, 6.28, seed + 4)), vec(1, 1, tall), (1, 1, 1))
+        x, y, z = position().xyz
+        kelp = store(kelp, "UVMap", vec(mini(maxi(z / 2.6, 0.0), 1.0) ** 1.4, 0.25, 0), "CORNER", "FLOAT2")
+        solid.append(when(5, store(kelp, "tint", blend(C, D, mini(maxi(z / 2.4, 0.0), 1.0)))))
+
+    if K == 6:
+        G.part("Sea grass")
+        g = points(20, vec(dice(-0.26, 0.26, seed + 1), dice(-0.26, 0.26, seed + 2), -0.03))
+        blade = grid(2, 4, lambda i, j: vec((i - 0.5) * 0.024 * (1 - (j / 3) ** 2 * 0.9), 0.13 * (j / 3) ** 2, 0.62 * j / 3), STIFF())
+        grass = instances(g, blade, euler(0.0, 0.0, dice(0.0, 6.28, seed + 4)), vec(1, 1, 1) * dice(0.55, 1.2, seed + 5), (1, 1, 1))
+        x, y, z = position().xyz
+        grass = store(grass, "UVMap", vec(0.35 * mini(maxi(z / 0.7, 0.0), 1.0) ** 1.4, 0.2, 0), "CORNER", "FLOAT2")
+        solid.append(when(6, store(grass, "tint", blend(C, D, mini(maxi(z / 0.6, 0.0), 1.0)))))
+
+    if K == 7:
+        G.part("Anemone")
+        n = 40
+        r = 0.205 * ((index() + 0.5) / n) ** 0.5
+        a = index() * 2.39996
+        g = points(n, vec(cos(a) * r, sin(a) * r, 0.165))
+        arm = grid(4, 5, lambda i, j: vec(cos(i / 3 * 2 * math.pi) * chain(j, [0.020, 0.017, 0.015, 0.021, 0.0005]), sin(i / 3 * 2 * math.pi) * chain(j, [0.020, 0.017, 0.015, 0.021, 0.0005]) + 0.05 * chain(j, [0.0, 0.2, 0.7, 1.05, 1.2]), chain(j, [0.0, 0.10, 0.20, 0.255, 0.285])), STIFF(0.0))
+        arms = instances(g, arm, euler(r * -4.6, 0.0, a - math.pi / 2), vec(1, 1, 1) * dice(0.8, 1.2, seed + 3), (1, 1, 1))
+        x, y, z = position().xyz
+        arms = store(arms, "UVMap", vec(0.20 * mini(maxi((z - 0.12) / 0.3, 0.0), 1.0), 0.0, 0), "CORNER", "FLOAT2")
+        arms = store(arms, "tint", blend(C, D, mini(maxi((z - 0.14) / 0.24, 0.0), 1.0) ** 2.0))
+        solid.append(when(7, arms, body([(-0.05, 0.22), (0.05, 0.17), (0.12, 0.21), (0.16, 0.25), (0.175, 0.17), (0.18, 0.0005)], 12, None, STIFF(0.6), C * 0.55)))
+
+    if K in (8, 9):
+        G.part("Clam")
+        # A bowl with folds along its front; its hinge is at y = 0 and it opens towards -Y. The lid has the same rim, so that both fit.
+        def shell(i, v, deep, side=-1.0, inner=0.0):
+            a = (i / 40 * 2 - 1) * math.pi
+            front = (0.5 + 0.5 * cos(a)) ** 0.7
+            fold = cos(a * 7.0) * front
+            r = 1 + 0.06 * fold * v * v
+            return vec(sin(a) * 0.62 * v * r, cos(a) * -0.36 * v * r - 0.30, 0.085 * fold * v ** 2.5 + side * (deep - inner) * (1 - v ** 2.4) * (1 + 0.10 * fold * v))
+        def clam(deep, side):
+            outer = store(grid(41, 8, lambda i, j: shell(i, j / 7, deep, side), STIFF(1.2), True, side > 0), "tint", vec(0.60, 0.54, 0.45) * (0.55 + 0.5 * (named("k", "FLOAT") % 8 / 7)))
+            inside = store(grid(41, 6, lambda i, j: shell(i, 0.99 * j / 5, deep, side, 0.03), STIFF(0.1), True, side < 0), "tint", (0.92, 0.84, 0.80))
+            return outer, inside
+        def mantle(i, j):  # its soft lips, along the inside of the rim
+            p = shell(i, 0.72 + 0.26 * j / 3, 0.27)
+            px, py, pz = p.xyz
+            return vec(px, py, pz + 0.075 * sin((0.12 + 0.80 * j / 3) * math.pi) + 0.014 * sin(i / 40 * 2 * math.pi * 13))
+        lips = store(grid(41, 4, mantle, lambda i, j: vec(0.02 * j, 0.0, 0), True, True), "tint", blend(C, D, absolute(sin(named("k", "FLOAT") * 1.9)) ** 3.0))
+        if K == 8: solid.append(when(8, *clam(0.27, -1.0), lips, one(body([(-0.03, 0.06), (0.03, 0.17), (0.07, 0.165), (0.085, 0.09), (0.07, 0.0005)], 12, None, STIFF(0.0)), (0, -0.30, -0.25), None, None, blend(C, D, 0.5) * 0.9)))
+        if K == 9: solid.append(when(9, *clam(0.20, 1.0)))
+    if K == 10:
+        G.part("Pearl")
+        ball = [(-0.06 * math.cos(math.pi * q / 8), max(0.06 * math.sin(math.pi * q / 8), 0.0004)) for q in range(9)]
+        solid.append(when(10, body(ball, 14, None, STIFF(0.0), (1.0, 0.97, 0.95))))
+
+    if K == 11:
+        G.part("Boulder")
+        round_ = [(-0.35, 0.80), (-0.1, 0.98), (0.15, 1.0), (0.38, 0.92), (0.58, 0.74), (0.72, 0.48), (0.80, 0.22), (0.82, 0.0005)]
+        rock = weld(body(round_, 20, None, STIFF(1.6)))
+        p = position()
+        n = S(G.node("GeometryNodeInputNormal").outputs[0])
+        lump = clouds(p + vec(0, 0, 1) * (seed * 3.7), 1.15, 1.0) * 0.95 + clouds(p + vec(0, 0, 1) * (seed * 3.7), 3.6, 1.0) * 0.28
+        rock = S(G.node("GeometryNodeSetPosition", rock, None, None, vec(1, 1, 0.8) * lump * vfn("NORMALIZE", vec(1, 1, 1) * n)).outputs[0]) if False else S(G.node("GeometryNodeSetPosition", rock, None, None, n * lump).outputs[0])
+        solid.append(when(11, store(rock, "tint", blend(C, D, mini(maxi(lump * 2.2 + 0.5, 0.0), 1.0)))))
+    if K == 12:
+        G.part("Arch")
+        def arch(i, j):
+            t, a = j / 20, i / 14 * 2 * math.pi
+            m = (t * 1.16 - 0.08) * math.pi
+            thick = 0.62 + 0.55 * absolute(cos(m)) ** 2.0
+            out = cos(a) * thick
+            return vec(cos(m) * -1 * (2.35 + out), sin(a) * thick * 0.95, sin(m) * (2.5 + out) - 0.1)
+        bow_ = weld(grid(15, 21, arch, STIFF(1.6), True, True))
+        p = position()
+        n = S(G.node("GeometryNodeInputNormal").outputs[0])
+        lump = clouds(p, 0.75, 1.0) * 1.0 + clouds(p, 2.4, 1.0) * 0.30
+        solid.append(when(12, store(S(G.node("GeometryNodeSetPosition", bow_, None, None, n * lump).outputs[0]), "tint", blend(C, D, mini(maxi(lump * 1.6 + 0.5, 0.0), 1.0)))))
+
+    if K == 13:
+        G.part("Butterfly fish")
+        rows = [(0.50, 0.015, 0.0), (0.42, 0.055, 0.0), (0.27, 0.20, 0.01), (0.06, 0.33, 0.02), (-0.14, 0.30, 0.02), (-0.29, 0.12, 0.01), (-0.35, 0.05, 0.01)]
+        stripe = lambda i, j: S(G.node("GeometryNodeSwitch", more(chain(j, [0, 0, 1, 0, 0, 1, 0]), 0.5), C, vec(0.02, 0.02, 0.03), input_type="VECTOR").outputs[0])
+        solid.append(when(13, fish(rows, 8, 0.30, stripe, (((-0.33, -0.045), (-0.36, 0.01), (-0.33, 0.065)), ((-0.53, -0.15), (-0.47, 0.01), (-0.53, 0.17))),
+            [((((0.20, 0.20), (0.0, 0.33), (-0.24, 0.16)), ((0.06, 0.40), (-0.16, 0.50), (-0.36, 0.30))), D), ((((0.10, -0.27), (-0.08, -0.29), (-0.26, -0.10)), ((-0.02, -0.42), (-0.20, -0.44), (-0.34, -0.22))), D)])))
+    if K == 14:
+        G.part("Slim fish")
+        rows = [(0.50, 0.012, 0.0), (0.40, 0.055, 0.0), (0.20, 0.105, 0.0), (-0.05, 0.110, 0.0), (-0.25, 0.060, 0.0), (-0.37, 0.022, 0.0)]
+        back = lambda i, j: S(G.node("GeometryNodeSwitch", both(more(i, 0.5), less(i, 2.5)), D * 1.0, C, input_type="VECTOR").outputs[0])
+        solid.append(when(14, fish(rows, 6, 0.52, back, (((-0.35, -0.02), (-0.38, 0.0), (-0.35, 0.02)), ((-0.55, -0.13), (-0.42, 0.0), (-0.55, 0.13))),
+            [((((0.12, 0.10), (0.0, 0.11), (-0.12, 0.09)), ((0.02, 0.175), (-0.08, 0.15), (-0.17, 0.10))), C)])))
+
+    if K == 15:
+        G.part("Turtle")
+        top = [(0.0, 1.0), (0.10, 0.96), (0.22, 0.78), (0.31, 0.50), (0.345, 0.22), (0.35, 0.0005)]
+        shield = body(top, 18, None, STIFF(1.3))
+        plates = 0.35 + 0.4 * absolute(sin(named("k", "FLOAT") * 2.4))
+        shield = store(shield, "tint", blend(C, D, plates))
+        belly = store(body([(0.0, 1.0), (-0.09, 0.85), (-0.12, 0.45), (-0.12, 0.0005)], 18, None, STIFF(0.2), None), "tint", (0.80, 0.72, 0.50))
+        skin = (0.30, 0.36, 0.20)
+        neck = body([(0.0, 0.10), (0.16, 0.095), (0.26, 0.115), (0.36, 0.105), (0.43, 0.055), (0.44, 0.0005)], 10, None, STIFF(0.4), None, 0.85)
+        def fin(long_, wide, back_):  # out along X
+            return lambda i, j: vec(long_ * j / 4, -back_ * (j / 4) ** 1.5 + (i - 1) * wide * sin(mini(j / 4 * 0.8 + 0.2, 1.0) * math.pi) ** 0.8, pick(less(absolute(i - 1), 0.5), 0.0, 0.022 * (1 - j / 4)))
+        fins = []
+        for s_ in (1, -1):
+            fins.append(one(grid(3, 5, fin(0.78, 0.13, 0.42), lambda i, j: vec(1.0 * j / 4, 0.0, 0)), (0.36 * s_, 0.42, 0.02), (0.0, 0.0, 0.15 * s_), (s_, 1, 1), skin))
+            fins.append(one(grid(3, 5, fin(0.36, 0.085, 0.22), lambda i, j: vec(0.32 * j / 4, 0.0, 0)), (0.32 * s_, -0.50, 0.0), (0.0, 0.0, -0.75 * s_), (s_, 1, 1), skin))
+        solid.append(when(15, one(shield, (0, 0, 0), None, (0.52, 0.66, 0.85), None) if False else store(place(shield, position() * vec(0.52, 0.66, 0.85)), "tint", named("tint")), place(belly, position() * vec(0.50, 0.64, 1.0)),
+            one(neck, (0, 0.56, 0.03), (-math.pi / 2 + 0.12, 0.0, 0.0), None, skin), *fins))
+    if K == 16:
+        G.part("Manta")
+        def wing(side):
+            def at(i, j):  # i across from tip to tip, j front to back
+                u = i / 16 * 2 - 1
+                s_ = absolute(u)
+                front, rear = 0.62 - 0.72 * s_ ** 1.5, -0.52 + 0.30 * s_ ** 0.8 - 0.05 * s_
+                y = front + (rear - front) * j / 6
+                t = sin((0.06 + 0.88 * j / 6) * math.pi)
+                return vec(u * 1.55, pick(more(s_, 0.985), y, -0.20 + 0.03 * j / 6), side * 0.17 * (1 - s_) ** 1.6 * t + 0.0)
+            return grid(17, 7, at, lambda i, j: vec(absolute(i / 16 * 2 - 1) ** 1.4, 0.0, 0), True, side > 0)
+        x, y, z = position().xyz
+        back_ = store(wing(1), "tint", blend(vec(0.045, 0.06, 0.09), vec(0.42, 0.46, 0.50), mini(maxi(1 - absolute((absolute(x) - 0.42) * 6) - absolute((y - 0.20) * 5), 0.0), 1.0)))
+        under = store(wing(-1), "tint", (0.82, 0.86, 0.88))
+        horns = [one(body([(0.0, 0.05), (0.14, 0.045), (0.27, 0.018), (0.29, 0.0005)], 6, None, STIFF(0.0), None, 0.45), (0.19 * s_, 0.56, -0.01), (-math.pi / 2 - 0.15, 0.0, 0.0), None, (0.06, 0.08, 0.11)) for s_ in (1, -1)]
+        tail = one(body([(0.0, 0.022), (0.6, 0.010), (1.25, 0.002)], 4, None, STIFF(0.0)), (0, -0.48, 0.0), (math.pi / 2, 0.0, 0.0), None, (0.05, 0.06, 0.09))
+        solid.append(when(16, back_, under, *horns, tail))
+    if K == 17:
+        G.part("Marker")
+        # What shows from the beach where the reef is: a crooked pole with fishing floats and a pennant. No sign.
+        net_ = lambda t: vec(0.62, 0.50, 0.34) * t
+        for k, (z, r, tint) in enumerate(((1.02, 0.17, (0.95, 0.30, 0.10)), (1.36, 0.14, (0.10, 0.55, 0.60)), (1.63, 0.11, (0.92, 0.90, 0.82)))):
+            a = 0.6 + k * 2.2
+            solid.append(one(lathe([(-math.cos(math.pi * q / 8), max(math.sin(math.pi * q / 8), 0.001)) for q in range(9)], 12), (math.cos(a) * (r + 0.05), math.sin(a) * (r + 0.05), z), None, (r, r, r), tint))
+            solid.append(one(torus(1.0, 0.07, 14, 5, ROPE), (math.cos(a) * (r + 0.05), math.sin(a) * (r + 0.05), z), (math.pi / 2, 0.0, a), (r * 1.02, r * 1.02, r * 1.02), net_(0.9)))
+        solid.append(between((0, 0, -1.6), (0.05, 0.02, 1.2), 0.062, (0.62, 0.50, 0.38), 8, WOOD))
+        solid.append(between((0.05, 0.02, 1.15), (0.0, -0.02, 2.75), 0.050, (0.70, 0.58, 0.45), 8, WOOD))
+        for z in (0.95, 1.2, 1.78, 2.2, 2.62): solid.append(one(torus(1.0, 0.24, 10, 5, ROPE), (0.04, 0.0, z), None, (0.066, 0.066, 0.09), net_(1.0)))
+        cloth = lambda side: grid(8, 3, lambda i, j: vec(0.05 + 0.62 * i / 7, 0.07 * sin(i * 0.95) * (i / 7), 2.40 + (j - 1) * 0.19 * (1 - i / 7 * 0.92) - 0.05 * (i / 7) ** 2), lambda i, j: vec(0.985, 0.5, 0), True, side)
+        solid.append(one(join(cloth(False), cloth(True)), (0, 0, 0), None, None, (0.90, 0.26, 0.20)))
+    return finish(solid)
+
+def build_frost():
+    """Kind 0: grip of the frost crystal, 1: its shards, 2: a floe to stand on, its top at z = 0. Front is +Y; the hand holds it at z = -0.03."""
+    P = start("Beach Frost", [("Kind", "Int", 0, 0, 2)])
+    when, solid = when_of(P["Kind"]), []
+    drift, steel, dark, cord = (0.92, 0.84, 0.74), (0.36, 0.45, 0.54), (0.16, 0.24, 0.32), (0.13, 0.50, 1.0)
+    G.part("Grip")
+    # Its middle line goes up through the hand and then bends forwards, a quarter round, into the head. s: metres along it from the pommel.
+    foot, straight, R = -0.118, 0.128, 0.045
+    whole = straight + R * math.pi / 2
+    def on_line(s, a, r):  # a point of its skin
+        turn = more(s, straight) * (s - straight) / R
+        y = R * (1 - cos(turn)) - 0.0 + sin(turn) * 0.0
+        z = foot + pick(more(s, straight), s, straight) + R * sin(turn)
+        out = sin(a) * r
+        return vec(cos(a) * r, y + cos(turn) * out, z - sin(turn) * out)
+    def along(rows, sides, uv, tint, smooth=True):  # (metres along, radius)
+        def at(j, c):
+            x = rows[0][c]
+            for q in range(1, len(rows)): x = pick(more(j, q - 0.5), x, rows[q][c])
+            return x
+        return store(grid(sides + 1, len(rows), lambda i, j: on_line(at(j, 0), i / sides * 2 * math.pi, at(j, 1)), uv, smooth), "tint", tint)
+    # Driftwood, seen where it bends.
+    wood = along([(0.112 + 0.0118 * k, 0.0152 + 0.0016 * math.sin(k * 2.3)) for k in range(8)], 10, lambda i, j: WOOD(0.05 + i / 10 * 0.12, 0.2 + j * 0.05), drift)
+    # Cord round the hand, turn by turn, thicker in the palm.
+    turns = 11
+    cords = []
+    for k in range(turns * 3 + 1):
+        s_ = 0.014 + 0.096 * k / (turns * 3)
+        belly = 0.0166 + 0.0032 * math.sin(math.pi * (s_ - 0.014) / 0.096)
+        cords.append((s_, belly + (0.0 if k % 3 == 0 else 0.0026)))
+    wrap = along(cords, 12, lambda i, j: vec(0.783 + (j % 3) / 3 * 0.018, (i / 12 + floor(j / 3) * 0.37) * 0.16, 0), cord)
+    def collar(s, r, wide, tint=steel):  # a turned ring round the middle line
+        return along([(s - wide, r - 0.004), (s - wide, r), (s - wide * 0.6, r + 0.0022), (s - wide * 0.25, r + 0.0008), (s + wide * 0.25, r + 0.0008), (s + wide * 0.6, r + 0.0022), (s + wide, r), (s + wide, r - 0.004)], 14, WHITE, tint)
+    collars = [collar(0.012, 0.0182, 0.0045), collar(0.111, 0.0182, 0.0055), collar(0.150, 0.0168, 0.0030, dark)]
+    pommel = along([(-0.013, 0.0005), (-0.0125, 0.0075), (-0.009, 0.0135), (-0.003, 0.0178), (0.004, 0.0190), (0.009, 0.0175)], 14, WHITE, steel)
+    # The head: a cup on the end of the line, looking forwards, and five talons that close round the ice.
+    head = (0, 0.0, foot + straight + R)
+    cup = one(lathe([(0.040, 0.0005), (0.040, 0.0165), (0.043, 0.0215), (0.049, 0.0235), (0.053, 0.0215), (0.057, 0.0225), (0.066, 0.0285), (0.070, 0.0290), (0.071, 0.0265), (0.064, 0.0190), (0.060, 0.0005)], 15, WHITE), head, (-math.pi / 2, 0.0, 0.0), None, steel)
+    def talon():
+        rows = [(0.044, 0.0150, 0.0050, 40), (0.058, 0.0235, 0.0062, 38), (0.072, 0.0320, 0.0066, 33), (0.086, 0.0385, 0.0060, 20), (0.102, 0.0425, 0.0053, 2), (0.118, 0.0410, 0.0045, -18), (0.133, 0.0345, 0.0034, -34), (0.144, 0.0255, 0.0020, -46), (0.151, 0.0180, 0.0004, -46)]
+        def at(j, c):
+            x = rows[0][c] if c < 3 else 0
+            for q in range(1, len(rows)): x = pick(more(j, q - 0.5), x, rows[q][c])
+            return x
+        ways = [(math.cos(math.radians(r[3])), math.sin(math.radians(r[3]))) for r in rows]
+        def way(j, c):
+            x = ways[0][c]
+            for q in range(1, len(rows)): x = pick(more(j, q - 0.5), x, ways[q][c])
+            return x
+        def skin(i, j):
+            a = i / 7 * 2 * math.pi
+            side, out = cos(a) * at(j, 2) * 0.8, sin(a) * at(j, 2) * (1.0 + 0.25 * sin(a))  # a ridge along its back
+            return vec(side, at(j, 0) - way(j, 1) * out, at(j, 1) + way(j, 0) * out)
+        return grid(8, len(rows), skin, WHITE)
+    talons = [one(talon(), head, (0.0, k * 2 * math.pi / 5, 0.0), None, steel) for k in range(5)]
+    solid.append(when(0, wood, wrap, *collars, pommel, cup, *talons))
+    G.part("Shards")
+    shard = lathe([(0.0, 0.62), (0.10, 0.96), (0.58, 1.0), (0.84, 0.60), (1.0, 0.0005)], 6, WHITE, None, False)
+    def stands(at, to, thick, tint=(1, 1, 1)):
+        a, b = vec(*at), vec(*to)
+        return one(shard, a, axes(x=(0.02, 1, 0.01), z=unit(b - a)), vec(thick, thick, vfn("LENGTH", b - a)), tint)
+    middle = (0, 0.056, 0.055)
+    def leans(a, wide, far, thick, tint): return stands((0.010 * math.cos(a), middle[1], 0.055 + 0.010 * math.sin(a)), (wide * math.cos(a), far, 0.055 + wide * math.sin(a)), thick, tint)
+    turn = math.pi / 2 + math.pi / 5  # between the talons
+    ring_ = [leans(turn + k * 2 * math.pi / 5, w, y, t, c) for k, (w, y, t, c) in enumerate(((0.055, 0.165, 0.0125, (0.80, 0.94, 1.0)), (0.066, 0.140, 0.0110, (0.92, 1.0, 1.06)), (0.050, 0.178, 0.0120, (0.78, 0.92, 1.0)), (0.064, 0.146, 0.0115, (0.90, 1.0, 1.05)), (0.058, 0.158, 0.0105, (0.84, 0.96, 1.02))))]
+    small = [leans(1.1 + k * 2.39996, 0.024 + 0.006 * math.sin(k * 3.1), 0.15 + 0.03 * math.sin(k * 5.3), 0.0075, (0.95, 1.05, 1.1)) for k in range(4)]
+    # Frost that creeps back over the cup.
+    creep = [stands((0.018 * math.cos(a), 0.054, 0.055 + 0.018 * math.sin(a)), (0.037 * math.cos(a), 0.040 + 0.008 * math.sin(3 * a), 0.055 + 0.037 * math.sin(a)), 0.0042, (1.05, 1.1, 1.15)) for a in (0.35, 1.7, 2.75, 4.0, 5.2)]
+    solid.append(when(1, stands(middle, (0, 0.285, 0.055), 0.0215), *ring_, *small, *creep))
+    G.part("Floe")
+    n = 26
+    reach = lambda i: 1.62 + 0.13 * sin(i * 2.4) + 0.09 * sin(i * 5.3 + 1.0)
+    rows = ((0.0, 0.0, 0.0), (0.0, 0.62, 0.0), (0.012, 0.94, 0.0), (-0.05, 1.0, 0.0), (-0.16, 0.93, 0.5), (-0.36, 0.55, 1.0), (-0.5, 0.0, 0.0))
+    def body(i, j):
+        k = i % n
+        def at(c):
+            x = rows[0][c]
+            for q in range(1, len(rows)): x = pick(more(j, q - 0.5), x, rows[q][c])
+            return x
+        a = i / n * 2 * math.pi
+        r = reach(k) * at(1)
+        return vec(cos(a) * r, sin(a) * r, at(0) + at(2) * 0.09 * sin(k * 3.7))
+    around = []
+    for k in range(9):
+        a = k * 2.39996; r = 1.42 + 0.12 * math.sin(k * 5.1); high = 0.16 + 0.2 * (0.5 + 0.5 * math.sin(k * 3.3))
+        around.append(stands((math.cos(a) * r, math.sin(a) * r, -0.08), (math.cos(a) * (r + 0.3 * high + 0.05), math.sin(a) * (r + 0.3 * high + 0.05), high), 0.05 + 0.03 * math.sin(k * 7.7)))
+    solid.append(when(2, store(grid(n + 1, len(rows), lambda i, j: body(n - i, j), WHITE, False), "tint", (1, 1, 1)), *around))
+    return finish(solid)
+
 PROPS = {
+    "Chest": ("Beach Treasure", {"Kind": 0}),
+    "Chest lid": ("Beach Treasure", {"Kind": 1}),
+    "Gold": ("Beach Treasure", {"Kind": 2}),
+    "Bottle": ("Beach Treasure", {"Kind": 3}),
+    "Frost grip": ("Beach Frost", {"Kind": 0}),
+    "Frost shards": ("Beach Frost", {"Kind": 1}),
+    "Ice floe": ("Beach Frost", {"Kind": 2}),
     "Sea sign": ("Beach Board", {"High": 2.1, "Panel": 1}),
-    "Tool board": ("Beach Board", {"Width": 2.5, "Low": 0.8, "High": 1.92, "Planks": 5, "Panel": 2, "Shelf": 0.34, "Pegs": 3, "Peg Height": 1.37, "Peg Rows": 0.22, "Seed": 5}),
+    "Tool board": ("Beach Board", {"Width": 2.5, "Low": 0.8, "High": 1.92, "Planks": 5, "Shelf": 0.34, "Pegs": 3, "Peg Height": 1.37, "Peg Rows": 0.22, "Seed": 5}),
     "Button plus": ("Beach Button", {"Sign": 2, "Colour": (0.05, 0.42, 0.38)}),
     "Button minus": ("Beach Button", {"Sign": 1, "Colour": (0.80, 0.22, 0.12)}),
     "Button reset": ("Beach Button", {"Width": 0.3, "Colour": (0.88, 0.50, 0.08)}),
@@ -955,12 +1352,31 @@ PROPS = {
     "Great island": ("Beach Nature", {"Kind": 7, "Seed": 1}),
     "Far island": ("Beach Nature", {"Kind": 5, "Seed": 2}),
     "Far island low": ("Beach Nature", {"Kind": 5, "Seed": 6}),
+    "Reef staghorn": ("Beach Reef 0", {"Colour": (0.62, 0.30, 0.10), "Second": (1.0, 0.86, 0.55)}),
+    "Reef table": ("Beach Reef 1", {"Colour": (0.30, 0.36, 0.20), "Second": (0.80, 0.85, 0.55)}),
+    "Reef brain": ("Beach Reef 2", {"Colour": (0.22, 0.26, 0.10), "Second": (0.72, 0.70, 0.30)}),
+    "Reef sponge": ("Beach Reef 3", {"Colour": (0.85, 0.42, 0.05)}),
+    "Reef fan": ("Beach Reef 4", {"Colour": (0.36, 0.04, 0.20), "Second": (0.86, 0.16, 0.42)}),
+    "Reef kelp": ("Beach Reef 5", {"Seed": 3, "Colour": (0.10, 0.13, 0.03), "Second": (0.42, 0.40, 0.08)}),
+    "Reef grass": ("Beach Reef 6", {"Seed": 4, "Colour": (0.05, 0.12, 0.04), "Second": (0.20, 0.42, 0.10)}),
+    "Reef anemone": ("Beach Reef 7", {"Colour": (0.42, 0.16, 0.36), "Second": (0.98, 0.80, 0.90)}),
+    "Reef clam": ("Beach Reef 8", {"Colour": (0.03, 0.16, 0.42), "Second": (0.10, 0.80, 0.75)}),
+    "Reef lid": ("Beach Reef 9", {}),
+    "Reef pearl": ("Beach Reef 10", {}),
+    "Reef boulder": ("Beach Reef 11", {"Seed": 2, "Colour": (0.20, 0.17, 0.16), "Second": (0.52, 0.38, 0.36)}),
+    "Reef boulder two": ("Beach Reef 11", {"Seed": 7, "Colour": (0.18, 0.17, 0.18), "Second": (0.48, 0.42, 0.33)}),
+    "Reef arch": ("Beach Reef 12", {"Colour": (0.18, 0.16, 0.17), "Second": (0.55, 0.36, 0.38)}),
+    "Reef butterfly fish": ("Beach Reef 13", {"Colour": (1.0, 0.72, 0.05), "Second": (1.0, 0.95, 0.80)}),
+    "Reef slim fish": ("Beach Reef 14", {"Colour": (0.05, 0.22, 0.55), "Second": (0.72, 0.85, 0.92)}),
+    "Reef turtle": ("Beach Reef 15", {"Colour": (0.12, 0.08, 0.03), "Second": (0.52, 0.38, 0.14)}),
+    "Reef manta": ("Beach Reef 16", {}),
+    "Reef marker": ("Beach Reef 17", {}),
 }
 
 def make_props(kinds=None):
     """kinds: only these generators and what is made with them; without it everything, the huts too."""
     if not kinds: make_all()
-    builders = {"Beach Board": build_board, "Beach Button": build_button, "Beach Bench": build_bench, "Beach Hammock": build_hammock, "Beach Jetty": build_jetty, "Beach Tool": build_tool, "Beach Toy": build_toy, "Beach Game": build_game, "Beach Nature": build_nature, "Beach Fire": build_fire, "Beach Gun": build_gun}
+    builders = {"Beach Board": build_board, "Beach Button": build_button, "Beach Bench": build_bench, "Beach Hammock": build_hammock, "Beach Jetty": build_jetty, "Beach Tool": build_tool, "Beach Toy": build_toy, "Beach Game": build_game, "Beach Nature": build_nature, "Beach Fire": build_fire, "Beach Treasure": build_treasure, **{f"Beach Reef {k}": (lambda k=k: build_reef(k)) for k in range(18)}, "Beach Frost": build_frost, "Beach Gun": build_gun}
     trees = {name: build() for name, build in builders.items() if not kinds or name in kinds}
     home = bpy.data.collections.get("Beach props") or bpy.data.collections.new("Beach props")
     if home.name not in bpy.context.scene.collection.children: bpy.context.scene.collection.children.link(home)
@@ -969,7 +1385,7 @@ def make_props(kinds=None):
         o = bpy.data.objects.get(name)
         if not o:
             o = bpy.data.objects.new(name, bpy.data.meshes.new(name)); home.objects.link(o)
-        wide = {"Beach Board": 3.2, "Beach Bench": 2.8, "Beach Hammock": 4.6, "Beach Jetty": 3.0, "Beach Game": 5.6, "Beach Nature": 2.6, "Beach Fire": 4.2, "Beach Toy": 1.2, "Beach Gun": 3.0}.get(kind, 0.5)
+        wide = {"Beach Board": 3.2, "Beach Bench": 2.8, "Beach Hammock": 4.6, "Beach Jetty": 3.0, "Beach Game": 5.6, "Beach Nature": 2.6, "Beach Fire": 4.2, "Beach Toy": 1.2, "Beach Gun": 3.0, "Beach Treasure": 1.1, **{f"Beach Reef {k}": 3.4 for k in range(18)}}.get(kind, 0.5)
         o.location = (x + wide / 2, -9, 0 if wide > 1 else 1.0)
         x += wide
         if kind not in trees: continue
