@@ -49,26 +49,28 @@ namespace QuestWater.EditorTools
             Label(part.transform, "<b>TSUNAMI</b>", new Vector3(0, 0, -0.032f), new Vector2(0.3f, 0.14f), 0.42f, Ink, TMPro.TextAlignmentOptions.Center);
             part.SetActive(false);
             Vars(hidden).Set("button", part);
-            Vars(hidden).Set("users", new AotList());
+            SceneVariables.Instance(o.scene).variables.declarations.Set("isAdmin", false);
             var press = part.transform.GetChild(0).gameObject;
             Vars(press).Set("wave", o);
         }
 
-        /// <summary>Every few seconds: is this player an admin here? Then the button shows.</summary>
+        /// <summary>When this player joins: are they an admin here? The scene variable "isAdmin" keeps it, for all graphs, and the button shows.</summary>
         static ScriptGraphAsset AdminGraph()
         {
-            var g = new FlowGraph { title = "For admins", summary = "Shows its button to this player if they are an admin of this space." };
-            var all = Keep(g, "users", Add(g, new GetUsers(), -600, 300).info, -600, 0);
-            Every(g, 4, -1400, 0).ConnectToValid(all.assign);
-            var each = Add(g, new ForEach(), -200, 0);
-            Kept(g, "users", -400, 300).ConnectToValid(each.collection);
-            all.assigned.ConnectToValid(each.enter);
-            var me = AskWhether(g, Of(g, typeof(BSUser), "isLocal", 0, 300, each.currentItem), 200, 0);
-            each.body.ConnectToValid(me.enter);
+            var g = new FlowGraph { title = "For admins", summary = "Tells the scene variable isAdmin when this player joins, and shows its button if so." };
+            var joins = Add(g, new OnUserJoined(), -900, 0);
+            var me = AskWhether(g, Of(g, typeof(BSUser), "isLocal", -500, 300, joins.info), -300, 0);
+            joins.trigger.ConnectToValid(me.enter);
+            var keep = Add(g, new SetVariable { kind = VariableKind.Scene }, 100, 0);
+            keep.name.SetDefaultValue("isAdmin");
+            Of(g, typeof(BSUser), "isSpaceAdmin", -200, 300, joins.info).ConnectToValid(keep.input);
+            me.ifTrue.ConnectToValid(keep.assign);
+            var admin = Add(g, new GetVariable { kind = VariableKind.Scene }, 300, 400);
+            admin.name.SetDefaultValue("isAdmin");
             var show = Add(g, new InvokeMember(new Member(typeof(GameObject), "SetActive", new[] { typeof(bool) })), 600, 0);
             Kept(g, "button", 400, 200).ConnectToValid(show.target);
-            Of(g, typeof(BSUser), "isSpaceAdmin", 400, 400, each.currentItem).ConnectToValid(show.inputParameters[0]);
-            me.ifTrue.ConnectToValid(show.enter);
+            admin.value.ConnectToValid(show.inputParameters[0]);
+            keep.assigned.ConnectToValid(show.enter);
             return SaveGraph("For admins", g);
         }
 
@@ -162,8 +164,7 @@ namespace QuestWater.EditorTools
             var there = Times(g, Sum(g, along, 1, WaveFrom, t.x - 600, 7300), null, 1 / WavePace, t.x - 450, 7300);
             var here = Keep(g, "here", Less(g, Age(t.x - 500, 7900), there, t.x - 150, 7300), t.x, 7000);
             t.Next(here.assign, here.assigned);
-            // Whoever rides something then is carried by it, see SurfingGraph.
-            Tells2("_QWCrest", Do(g, typeof(Mathf), "InverseLerp", t.x - 150, 7300, 2.2f, 1f, Do(g, typeof(Mathf), "Abs", t.x - 300, 7300, Sum(g, KeptAs(g, "here", t.x - 600, 7300), 1, -1, t.x - 450, 7300))));
+            // Whoever rides something then is carried by it, see WaveRideGraph.
             void Must(ValueOutput a, bool above, float than) { var ask = Ask(g, a, above, than, t.x, 7000); t.Next(ask.enter, ask.ifTrue); t.x += 600; }
             Must(KeptAs(g, "here", t.x - 200, 7300), true, 0);
             Must(KeptAs(g, "struck", t.x - 200, 7300), false, 2.5f); // three pushes, the later ones in the air already

@@ -353,7 +353,9 @@ namespace QuestWater.EditorTools
             var sailing = SaysAfloat(g, 400, -1000);
             says.exit.ConnectToValid(sailing.enter);
             sailing.exit.ConnectToValid(theirs.enter);
-            theirs.ifFalse.ConnectToValid(dry.enter);
+            var borne = Ask(g, KeptAs(g, "borne", 0, -500), false, 0.5f, 250, -450); // on the great wave, see WaveRideGraph
+            theirs.ifFalse.ConnectToValid(borne.enter);
+            borne.ifTrue.ConnectToValid(dry.enter);
             // On the sand it can be shoved along as well, slowly, down to the water.
             SetVariable land = Holds("glides", 0.4f, 250, -200), water = Holds("glides", 1, 250, 100);
             dry.ifTrue.ConnectToValid(land.assign);

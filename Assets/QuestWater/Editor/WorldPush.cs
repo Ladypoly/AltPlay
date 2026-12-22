@@ -85,7 +85,12 @@ namespace QuestWater.EditorTools
                 kept.Set("loose", 1f); // 0: someone surfs on it, and the water no longer carries it along
                 // What can be ridden goes out on the open sea, see SwellGraph.
                 foreach (string name in new[] { "_QWSwellOpen", "_QWSwellUnder", "_QWSwellSlope", "next swell" }) kept.Set(name, 0f);
-                if (loose.GetComponentInChildren<BS.BSSeat>()) Run(loose.gameObject, SwellGraph(loose.name == "Surfboard"));
+                foreach (string name in new[] { "borne", "own", "own surge" }) kept.Set(name, 0f);
+                if (loose.GetComponentInChildren<BS.BSSeat>())
+                {
+                    Run(loose.gameObject, SwellGraph(loose.name == "Surfboard"));
+                    RidesTheWave(loose.gameObject, loose.name == "Surfboard");
+                }
                 kept.Set("rights", Lift.ContainsKey(loose.name) && loose.name != "Beach ball" ? 0.5f : 0f);
             }
         }
@@ -421,8 +426,10 @@ namespace QuestWater.EditorTools
             // Under a rider it looks as often as the rider steers, in the air as well.
             var rests = Keep(g, "rest", Do(g, typeof(Mathf), "Lerp", 600, 100, SurfTick, Do(g, typeof(UnityEngine.Random), "Range", 500, 100, 0.24f, 0.34f), KeptAs(g, "loose", 450, 250)), 700, 0);
             still.ifTrue.ConnectToValid(rests.assign);
-            var low = Ask(g, Place("y", -450, 950), false, 2f, 0, 600);
-            still.ifFalse.ConnectToValid(low.enter);
+            var low = Ask(g, Less(g, Place("y", -650, 950), Times(g, KeptAs(g, "own surge", -650, 1150), KeptAs(g, "own", -650, 1250), 1, -450, 1150), -250, 950), false, 2f, 0, 600); // on the high water behind the great wave as well
+            var borne = Ask(g, KeptAs(g, "borne", -250, 1100), false, 0.5f, -150, 700); // on the great wave, see WaveRideGraph
+            still.ifFalse.ConnectToValid(borne.enter);
+            borne.ifTrue.ConnectToValid(low.enter);
             var s = new Steps(g, low.ifTrue, 600);
             var heavy = Weight(true, 300, 300);
             low.ifFalse.ConnectToValid(heavy.assign);
@@ -430,7 +437,7 @@ namespace QuestWater.EditorTools
             var wave = Wave(g, Place("z", 0, 1000), 300, 1000);
             // How far it is under water. The ground holds it up by itself, so nothing has to be known about that.
             var level = Do(g, typeof(Mathf), "Lerp", 2400, 1000, Level(g, wave, Place("z", 1300, 1200), 1500, 1000), KeptAs(g, "_QWSwellUnder", 2100, 1700), KeptAs(g, "_QWSwellOpen", 2100, 1800));
-            level = Plus(g, level, Global(g, "_QWSurge", 2400, 1900), 2550, 1100); // the great wave's
+            level = Plus(g, level, Do(g, typeof(Mathf), "Lerp", 2450, 1900, Global(g, "_QWSurge", 2300, 1900), KeptAs(g, "own surge", 2300, 2000), KeptAs(g, "own", 2300, 2100)), 2550, 1100); // the great wave's
             // How fast the water rises under it: who rides up the face of a wave goes up with it, not through it.
             var over = Add(g, new ScalarDivide(), 2700, 1300);
             Less(g, level, KeptAs(g, "level", 2300, 1500), 2550, 1300).ConnectToValid(over.dividend);
@@ -489,7 +496,9 @@ namespace QuestWater.EditorTools
                 var kept_ = AskWhether(g, Add(g, new HolderId(), -400, y + 200).isHeld, -200, y);
                 told.trigger.ConnectToValid(kept_.enter);
                 var others = AskWhether(g, Of(g, body, "isKinematic", -100, y + 200), 100, y);
-                kept_.ifFalse.ConnectToValid(others.enter);
+                var ridden = Ask(g, KeptAs(g, "loose", -100, y + 400), true, 0.5f, 0, y - 150); // nor what this player rides
+                kept_.ifFalse.ConnectToValid(ridden.enter);
+                ridden.ifTrue.ConnectToValid(others.enter);
                 if (what == "flung")
                 {
                     // Heavy things less, and none like the other.

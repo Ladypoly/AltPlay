@@ -110,17 +110,20 @@ float4 ContinuityCell(int2 i)
     {
         float2 at = CellPosition(i);
         float age = TsunamiAge(), along = dot(at, _SwellHeading.xy), ahead = TsunamiAhead(along, age);
-        float holds = age < 0.0 ? 0.0 : (1.0 - smoothstep(4.0, 16.0, ahead)) * smoothstep(-75.0, -35.0, ahead);
+        // Over the sea it stays told until the high water is gone: let go in between, water this deep broke up into spikes.
+        float sea = 1.0 - smoothstep(-1.2, -0.4, s.w);
+        float holds = age < 0.0 ? 0.0 : (1.0 - smoothstep(4.0, 16.0, ahead)) * max(smoothstep(-75.0, -35.0, ahead), sea);
         [branch] if (holds > 0.0)
         {
-            float chop = 0.16 * sin(1.9 * at.x + 0.7 * at.y + 2.3 * age) + 0.12 * sin(1.1 * at.y - 2.6 * at.x - 3.1 * age) + 0.09 * sin(4.3 * at.x + 3.7 * at.y + 4.0 * age);
+            // Rough on its face and crest only; what it leaves behind is smooth.
+            float chop = smoothstep(-13.0, -4.0, ahead) * 0.6 * (0.16 * sin(1.9 * at.x + 0.7 * at.y + 2.3 * age) + 0.12 * sin(1.1 * at.y - 2.6 * at.x - 3.1 * age) + 0.09 * sin(4.3 * at.x + 3.7 * at.y + 4.0 * age));
             float rise = TsunamiRise(along, age), deep = max(SEA_LEVEL + rise + chop * saturate(rise) * 1.6 - s.w, 0.0);
             // On land it only comes by it; what goes back finds its own way.
-            // Its wall and crest stand as told, or water this deep and steep would break up from cell to cell.
-            float wall = smoothstep(-22.0, -9.0, ahead);
+            // As long as it is deep it stands as told, or water this deep and steep would break up from cell to cell.
+            float wall = max(smoothstep(-42.0, -28.0, ahead), sea);
             float f = holds * (1.0 - exp(-_Dt * lerp(deep > s.x ? 14.0 : lerp(10.0, 1.2, smoothstep(-1.0, 0.2, s.w)), 400.0, wall)));
             s.x = lerp(s.x, deep, f);
-            s.yz = lerp(s.yz, min(0.9 * max(rise, 0.0), 5.0) * _SwellHeading.xy, f * smoothstep(-20.0, -8.0, ahead));
+            s.yz = lerp(s.yz, min(0.9 * max(rise, 0.0), 5.0) * smoothstep(-30.0, -8.0, ahead) * _SwellHeading.xy, f * wall);
         }
     }
 #endif
@@ -139,7 +142,8 @@ float4 ContinuityCell(int2 i)
         s.x = lerp(s.x, max(w.height + SEA_LEVEL - s.w, 0.0), f);
         s.yz = lerp(s.yz, w.velocity, f);
     }
-    if (!(Finite(s.x) && Finite(s.y) && Finite(s.z))) s = float4(max(SEA_LEVEL - s.w, 0.0), 0, 0, s.w);
+    // No wave stands 30 m deep: that is water that blew up, and it would stay.
+    if (!(Finite(s.x) && Finite(s.y) && Finite(s.z)) || s.x > 30.0) s = float4(max(SEA_LEVEL - s.w, 0.0), 0, 0, s.w);
     return s;
 }
 

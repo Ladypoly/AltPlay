@@ -149,7 +149,7 @@ Varyings Vert(Attributes v)
     #endif
     #ifdef QW_WORLD
     // Below the rim hangs an apron (y = -1): whoever swims out there looks at the seam from the other side.
-    float apron = p.y;
+    float apron = p.y * (_QWTsunami > 0.0 ? 9.0 : 1.0); // the great wave is steep there
     p.y = drawn.x;
     p.y = BelowEyes(p, drawn.y) + apron;
     o.under = UnderWater() > 0.0 ? 1.0h : 0.0h;

@@ -370,6 +370,7 @@ namespace QuestWater.EditorTools
             // It stays level and turns as it is steered; the faster, the quicker.
             Hold("turn", Do(g, typeof(Mathf), "Lerp", s.x - 50, 300, KeptAs(g, "turn", s.x - 300, 200), Times(g, Times(g, KeptAs(g, "steer x", s.x - 700, 300), Sum(g, KeptAs(g, "air", s.x - 900, 500), 1.2f, 1, s.x - 700, 500), 1, s.x - 500, 300),
                 Do(g, typeof(Mathf), "Clamp", s.x - 350, 900, Sum(g, KeptAs(g, "ahead", s.x - 700, 900), 0.2f, 0.8f, s.x - 500, 900), 0.8f, 1.9f), 1, s.x - 200, 300), 0.3f));
+            s = Fork(s, KeptAs(g, "borne", s.x, 300), false, 0.5f, 0).yes; // on the great wave, see WaveRideGraph
             s.x += 600;
             var spin = Triple(g, s.x, 0);
             Upright(g, "x", s.x - 200, 300).ConnectToValid(spin.inputParameters[0]);
@@ -395,7 +396,6 @@ namespace QuestWater.EditorTools
             s.x += 3400;
             var falls = Do(g, typeof(Mathf), "Clamp", s.x - 300, 300, Times(g, Slope(g, Place("z", s.x - 3500, 300), s.x - 3200, 300), null, -9.8f * SurfPull, s.x - 400, 300), -3f, 12f);
             Hold("pull", Times(g, falls, InSurf(g, Place("x", s.x - 2300, 1500), Place("z", s.x - 2300, 1800), 2, s.x - 2000, 1500), 1, s.x - 150, 300));
-            Hold("pull", Plus(g, KeptAs(g, "pull", s.x - 300, 300), Times(g, Global(g, "_QWCrest", s.x - 500, 500), null, 9, s.x - 300, 500), s.x - 150, 300)); // on the great wave: all the way in
             // On sand, where it bites three times as hard, only half as fast.
             // Paddled ahead, or braked and backwards; a wave may be faster than that. The fin holds it against going sideways.
             s.x += 900;
@@ -549,12 +549,14 @@ namespace QuestWater.EditorTools
             }
             foreach (var (name, value) in new[] { ("was", There(s.x - 200, 300)), ("then", Now(s.x - 200, 500)) }) { var keep = Keep(g, name, value, s.x, 0); s.Next(keep.assign, keep.assigned); }
             s.x += 900;
+            // On the great wave it lies down its face.
+            ValueOutput Steep(string side, float by, float x, float y) => Times(g, Do(g, typeof(Mathf), "Atan", x, y, Times(g, Global(g, "_QWWaveSlope", x - 500, y), Plus(g, Times(g, Way(side, "x", x - 900, y + 150), null, SwellWay.x, x - 600, y + 150), Times(g, Way(side, "z", x - 900, y + 250), null, SwellWay.y, x - 600, y + 250), x - 450, y + 150), 1, x - 200, y)), null, by * Mathf.Rad2Deg, x + 150, y);
             // Its nose rises with its speed, and dips little even on the steep face of a wave.
             var lies = Times(g, Rises("forward", s.x - 400, 1400), null, -85, s.x - 250, 400);
-            Hold("nose", Less(g, Do(g, typeof(Mathf), "Min", s.x - 150, 400, lies, Times(g, lies, null, 0.25f, s.x - 200, 600)),
+            Hold("nose", Less(g, Plus(g, Steep("forward", -0.85f, s.x - 400, 2200), Do(g, typeof(Mathf), "Min", s.x - 150, 400, lies, Times(g, lies, null, 0.25f, s.x - 200, 600)), s.x - 120, 450),
                 Do(g, typeof(Mathf), "Clamp", s.x - 150, 900, Sum(g, KeptAs(g, "pace", s.x - 500, 900), NoseLifts, -NoseLifts, s.x - 300, 900), 0f, 18f), s.x - 100, 500));
             var rolls = Of(g, typeof(Vector3), "y", s.x - 500, 800, Of(g, typeof(Rigidbody), "angularVelocity", s.x - 650, 800, Kept(g, "body", s.x - 850, 800)));
-            Hold("side", Plus(g, Times(g, Rises("right", s.x - 400, 1400), null, 85, s.x - 300, 400), Times(g, rolls, null, -14, s.x - 300, 800), s.x - 200, 400));
+            Hold("side", Plus(g, Plus(g, Steep("right", 0.6f, s.x - 400, 2200), Times(g, Rises("right", s.x - 400, 1400), null, 85, s.x - 300, 400), s.x - 250, 350), Times(g, rolls, null, -14, s.x - 300, 800), s.x - 200, 400));
             var tilt = Triple(g, s.x, 0);
             KeptAs(g, "nose", s.x - 200, 300).ConnectToValid(tilt.inputParameters[0]);
             Give(tilt, 1, 0f);
